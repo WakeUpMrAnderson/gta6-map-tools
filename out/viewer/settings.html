@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MapGenie Offline — Settings</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* The hub's palette, duplicated on purpose: every viewer page is a
+         standalone hand-written file (no shared stylesheet, zero deps). */
+      color-scheme: dark;
+      --bg: #0a0a0c;
+      --bg-elevated: #121218;
+      --fg: #d8d8dc;
+      --muted: #8a8a94;
+      --accent: #7aa2f7;
+      --accent-dim: rgba(122, 162, 247, 0.15);
+      --accent-text: #0a0e1a;
+      --danger: #f7768e;
+      --danger-dim: rgba(247, 118, 142, 0.15);
+      --border: rgba(255, 255, 255, 0.08);
+      --glass: rgba(255, 255, 255, 0.04);
+      --glass-border: rgba(255, 255, 255, 0.1);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --transition: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :root { --transition: 0ms; }
+      * { animation: none !important; transition: none !important; }
+    }
+    html, body { min-height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }
+    body { display: flex; flex-direction: column; }
+
+    header {
+      display: flex; align-items: center; gap: 14px;
+      padding: 14px 24px; background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+    }
+    header h1 { font-size: 1.15rem; font-weight: 600; letter-spacing: -0.02em; }
+    header .spacer { flex: 1; }
+    .btn {
+      appearance: none; border: 1px solid var(--glass-border); border-radius: var(--radius-sm);
+      padding: 8px 16px; font-size: 0.875rem; font-weight: 500;
+      background: var(--glass); color: var(--fg); cursor: pointer;
+      text-decoration: none; display: inline-flex; align-items: center;
+      transition: background var(--transition), opacity var(--transition), border-color var(--transition);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+    .btn.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+    .btn.primary:hover:not(:disabled) { background: #8db2ff; }
+    .btn.danger { background: var(--danger-dim); color: var(--danger); border-color: rgba(247, 118, 142, 0.35); }
+    .btn.danger:hover:not(:disabled) { background: rgba(247, 118, 142, 0.22); }
+    .btn-sm { padding: 6px 12px; font-size: 0.75rem; border-radius: 8px; }
+    .btn[hidden] { display: none !important; }
+
+    main { flex: 1; width: 100%; max-width: 780px; margin: 0 auto; padding: 26px 24px 60px; }
+    .settings-section {
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 18px 20px; margin-bottom: 18px;
+      scroll-margin-top: 76px;   /* deep links land below the sticky header */
+    }
+    .settings-section h2 {
+      font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-bottom: 12px;
+    }
+    .drawer-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .drawer-note { font-size: 0.78rem; color: var(--muted); margin-top: 10px; line-height: 1.55; }
+    .drawer-input {
+      width: 100%; padding: 8px 12px;
+      background: var(--glass); border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm); color: var(--fg); font-size: 0.8rem;
+      transition: border-color var(--transition), box-shadow var(--transition);
+    }
+    .drawer-input::placeholder { color: var(--muted); }
+    .drawer-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+    .drawer-placeholder {
+      font-size: 0.8rem; color: var(--muted); padding: 10px 12px;
+      border: 1px dashed var(--glass-border); border-radius: var(--radius-sm);
+      background: var(--glass);
+    }
+    .card-progress { height: 3px; background: rgba(255, 255, 255, 0.05); overflow: hidden; border-radius: 2px; }
+    .card-progress .fill {
+      height: 100%; width: 0%;
+      background: var(--accent);
+      transform-origin: left;
+      transition: width 400ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .card-progress.drawer-progress { margin-top: 10px; }
+    .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--glass-border); border-top-color: var(--accent); border-radius: 50%; animation: sk-spin 0.8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+    @keyframes sk-spin { to { transform: rotate(360deg); } }
+    label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+    input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+
+    /* Storage breakdown (moved from the hub drawer, rebuilt for readability):
+       a summary header, then one row per map — largest first (the API sorts),
+       full-width bars scaled to the largest map, exact bytes on hover. */
+    .storage-summary {
+      display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline;
+      padding: 10px 14px; margin-bottom: 14px;
+      background: var(--glass); border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm); font-size: 0.85rem;
+    }
+    .storage-summary .storage-grand { font-size: 1.05rem; font-weight: 600; color: var(--fg); }
+    .storage-summary span { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .storage-map { margin-bottom: 16px; }
+    .storage-name {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+      font-size: 0.85rem; margin-bottom: 5px;
+    }
+    .storage-name .storage-key { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+    .storage-name .storage-total { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .storage-bar {
+      display: flex; height: 12px; border-radius: 6px; overflow: hidden;
+      background: var(--glass); border: 1px solid var(--border);
+    }
+    .storage-bar span { display: block; height: 100%; }
+    .storage-seg-tiles { background: #7aa2f7; }
+    .storage-seg-media { background: #e0af68; }
+    .storage-seg-data { background: #bb9af7; }
+    .storage-split {
+      display: flex; flex-wrap: wrap; gap: 4px 14px;
+      font-size: 0.72rem; color: var(--muted); margin-top: 5px; font-variant-numeric: tabular-nums;
+    }
+    .storage-split i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
+
+    /* In-page folder picker (2026-11-08): the native dialog cannot render
+       from the hub's process context (measured), so Browse navigates the
+       server's directory listing in this modal instead. Ported from the hub
+       drawer with the Escape + focus handling. */
+    .dirpicker-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55);
+      z-index: 400; display: none; align-items: center; justify-content: center;
+    }
+    .dirpicker-backdrop.open { display: flex; }
+    .dirpicker {
+      width: 560px; max-width: 92vw; max-height: 78vh;
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      border-radius: var(--radius); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .dirpicker-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 16px; border-bottom: 1px solid var(--border);
+      font-weight: 600; font-size: 0.9rem;
+    }
+    .dirpicker-pathrow { padding: 10px 16px; border-bottom: 1px solid var(--border); display: flex; gap: 6px; }
+    .dirpicker-pathrow input { flex: 1; min-width: 0; }
+    .dirpicker-list { flex: 1; overflow-y: auto; min-height: 220px; }
+    .dirpicker-item {
+      padding: 7px 16px; cursor: pointer; font-size: 0.82rem;
+      word-break: break-all; line-height: 1.4;
+    }
+    .dirpicker-item:hover { background: var(--glass); }
+    .dirpicker-footer {
+      padding: 12px 16px; border-top: 1px solid var(--border);
+      display: flex; gap: 8px; justify-content: flex-end; align-items: center;
+    }
+    .dirpicker-status { font-size: 0.72rem; color: var(--muted); margin-right: auto; }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="btn btn-sm" href="hub.html" title="Back to the hub">&larr; Hub</a>
+    <h1>Settings</h1>
+    <span class="spacer"></span>
+    <span class="drawer-note" style="margin-top: 0;">Quick toggles (parallel maps, the log switch) live in the hub's gear drawer.</span>
+  </header>
+
+  <main>
+    <section class="settings-section" id="proxy">
+      <h2>Proxy</h2>
+      <div class="drawer-row">
+        <input id="proxyInput" class="drawer-input" type="text" placeholder="http://host:port" aria-label="Proxy URL" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="drawer-row" style="margin-top: 10px;">
+        <button id="proxySave" class="btn btn-sm primary">Save</button>
+        <button id="proxyClear" class="btn btn-sm">Clear</button>
+      </div>
+      <div id="proxyState" class="drawer-note">Reading current setting…</div>
+      <div class="drawer-note">Saved to a local settings file and applied to future downloads — no restart needed. Saving runs one real fetch through the proxy first, so a bad endpoint fails here instead of mid-download; socks5:// is rejected because Node's downloader cannot use SOCKS without a dependency (if the port also serves HTTP, as v2ray/xray typically do, enter http://host:port). Caveat: sustained proxied transfers get killed on some machines (measured 2026-10-24 on the dev box) — the big sweep belongs on a VPS. Clearing restores direct connections on the next spawn.</div>
+    </section>
+
+    <section class="settings-section" id="archive">
+      <h2>Archive location</h2>
+      <div class="drawer-row"><span id="archiveRoot" class="drawer-note" style="word-break:break-all; margin-top: 0;">Loading…</span></div>
+      <div class="drawer-row" style="margin-top:10px; gap:6px;">
+        <button id="dirBrowse" class="btn btn-sm">Browse…</button>
+        <button id="dirMove" class="btn btn-sm primary" disabled>Move &amp; switch</button>
+      </div>
+      <div class="drawer-note" id="dirState">The archive (out) directory. Moving copies everything, verifies the copy, restarts the hub, then deletes the old copy automatically — live progress shows here during the move.</div>
+    </section>
+
+    <section class="settings-section" id="catalog">
+      <h2>Catalog</h2>
+      <div class="drawer-row">
+        <button id="catalogRebuild" class="btn btn-sm primary">Rebuild (offline)</button>
+        <button id="catalogUpdate" class="btn btn-sm">Update (online)</button>
+      </div>
+      <div id="catalogProgress" class="card-progress drawer-progress" hidden><div class="fill"></div></div>
+      <div id="catalogState" class="drawer-note">Rebuild reads only the local caches — whatever their age, zero network. Update re-fetches the sitemap and maps API per their 6h caches, the homepage for the sort data, and re-probes missing covers (minutes). Counts land here when either finishes.</div>
+    </section>
+
+    <section class="settings-section" id="thumbnails">
+      <h2>Thumbnails</h2>
+      <div class="drawer-row">
+        <button id="coversRefresh" class="btn btn-sm primary">Refresh covers</button>
+        <button id="coversCancel" class="btn btn-sm danger" hidden>Cancel</button>
+      </div>
+      <div id="coversProgress" class="card-progress drawer-progress" hidden><div class="fill"></div></div>
+      <div id="coversState" class="drawer-note">Re-probes every game's cover from the CDN (sequential, paced — minutes for 263 games). A game whose probe fails keeps its current cover. The catalog rebuilds from the refreshed cache when the run ends; cancelling keeps whatever was already probed.</div>
+    </section>
+
+    <section class="settings-section" id="verify">
+      <h2>Verify</h2>
+      <div id="verifyActions" class="drawer-row"><div class="drawer-placeholder" style="flex:1">Loading ready maps…</div></div>
+      <div id="verifyState" class="drawer-note">Checks every ready map's tiles on disk against its manifest — no network, fast. Per-map Verify buttons are on the hub's map rows. Verify only reports: fixing is the resumable Re-download, which refetches exactly what verify flagged.</div>
+    </section>
+
+    <section class="settings-section" id="storage">
+      <h2>Storage</h2>
+      <div id="storageBody"><div class="drawer-placeholder" style="flex:1">Loading…</div></div>
+      <div class="drawer-note">Exact bytes on disk per downloaded map, measured on page load (tiles / media / data; bars scaled to the largest map, largest map first). Nothing here polls — a fresh download shows up on the next page load or job completion.</div>
+    </section>
+
+    <section class="settings-section" id="diagnostics">
+      <h2>Diagnostics</h2>
+      <div class="drawer-row" style="gap:6px;">
+        <button id="errorsRefresh" class="btn btn-sm">Refresh</button>
+        <button id="errorsClear" class="btn btn-sm">Clear log</button>
+      </div>
+      <div id="errorsList" class="drawer-note" style="max-height:220px; overflow-y:auto; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:0.7rem; white-space:pre-wrap;">Loading…</div>
+      <div class="drawer-note">The durable warnings-and-errors record (out/.state/errors.log, JSONL). The on/off switch for it is a quick toggle in the hub's gear drawer.</div>
+    </section>
+  </main>
+
+  <div id="dirpicker" class="dirpicker-backdrop" role="dialog" aria-modal="true" aria-label="Choose the archive folder">
+    <div class="dirpicker">
+      <div class="dirpicker-header">
+        <span>Choose the archive folder</span>
+        <button id="dirpickerClose" class="btn btn-sm" aria-label="Close folder picker">Close</button>
+      </div>
+      <div class="dirpicker-pathrow">
+        <input id="dirpickerPath" class="drawer-input" type="text" spellcheck="false" aria-label="Folder path">
+        <button id="dirpickerGo" class="btn btn-sm">Go</button>
+      </div>
+      <div id="dirpickerList" class="dirpicker-list"></div>
+      <div class="dirpicker-footer">
+        <span id="dirpickerStatus" class="dirpicker-status"></span>
+        <button id="dirpickerUp" class="btn btn-sm">Up one level</button>
+        <button id="dirpickerUse" class="btn btn-sm primary" disabled>Use this folder</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      'use strict';
+
+      const ACTIVE = ['downloading', 'building', 'removing', 'verifying'];
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+      }
+
+      // ---- Proxy (moved from the hub drawer whole: the flow, the validation,
+      // and the caveat prose live here now; the drawer shows a status line) --
+      const proxyInput = document.getElementById('proxyInput');
+      const proxySave = document.getElementById('proxySave');
+      const proxyClear = document.getElementById('proxyClear');
+      const proxyState = document.getElementById('proxyState');
+
+      async function loadProxySettings() {
+        try {
+          const res = await fetch('/api/settings');
+          const body = await res.json();
+          proxyInput.value = body.proxy || '';
+          proxyState.textContent = body.proxy
+            ? 'In use for new downloads: ' + body.proxy
+            : 'No proxy set — downloads connect directly.';
+        } catch {
+          proxyState.textContent = 'Could not read the current setting.';
+        }
+      }
+
+      proxySave.addEventListener('click', async () => {
+        const value = proxyInput.value.trim();
+        proxySave.disabled = true;
+        proxyClear.disabled = true;
+        proxyState.textContent = value
+          ? 'Validating with a real fetch through the proxy…'
+          : 'Clearing…';
+        try {
+          const res = await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ proxy: value }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            proxyState.textContent = 'Not saved — ' + (body.error || ('HTTP ' + res.status));
+          } else {
+            proxyInput.value = body.proxy || '';
+            proxyState.textContent = body.proxy
+              ? 'Saved — in use for new downloads: ' + body.proxy
+              : 'Saved — downloads connect directly.';
+          }
+        } catch (err) {
+          proxyState.textContent = 'Not saved — ' + err.message;
+        } finally {
+          proxySave.disabled = false;
+          proxyClear.disabled = false;
+        }
+      });
+
+      proxyInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); proxySave.click(); }
+      });
+
+      proxyClear.addEventListener('click', async () => {
+        proxySave.disabled = true;
+        proxyClear.disabled = true;
+        try {
+          const res = await fetch('/api/settings', { method: 'DELETE' });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          proxyInput.value = '';
+          proxyState.textContent = 'Cleared — downloads connect directly on the next spawn.';
+        } catch (err) {
+          proxyState.textContent = 'Could not clear — ' + err.message;
+        } finally {
+          proxySave.disabled = false;
+          proxyClear.disabled = false;
+        }
+      });
+
+      // ---- Archive location + the in-page folder picker + the move flow ---
+      const archiveRoot = document.getElementById('archiveRoot');
+      const dirBrowse = document.getElementById('dirBrowse');
+      const dirMove = document.getElementById('dirMove');
+      const dirState = document.getElementById('dirState');
+      let pickedDir = null;
+
+      async function loadArchiveRoot() {
+        try {
+          const body = await (await fetch('/api/settings')).json();
+          archiveRoot.textContent = body.dataDir || body.root || '(unknown)';
+        } catch {
+          archiveRoot.textContent = 'Could not read the settings — is the hub running?';
+        }
+        // A move that completed (or is completing) while this page was away:
+        // reflect its row into dirState so the outcome is never silent. The
+        // row is recreated by the restarted hub from its move marker.
+        try {
+          const jobs = await (await fetch('/api/status')).json();
+          applyMoveRow(jobs);
+        } catch { /* status is best-effort here */ }
+      }
+
+      function applyMoveRow(jobs) {
+        const row = jobs.find((j) => j.key === 'move-out');
+        if (row && row.stage) {
+          dirState.textContent = (row.status === 'building' ? 'Moving archive — ' : 'Last move — ')
+            + row.stage + (row.status === 'building' && row.progress ? ' — ' + row.progress + '%' : '');
+          dirMove.disabled = row.status === 'building';
+          dirBrowse.disabled = row.status === 'building';
+          return true;
+        }
+        return false;
+      }
+
+      const dirpicker = document.getElementById('dirpicker');
+      const dirpickerList = document.getElementById('dirpickerList');
+      const dirpickerPath = document.getElementById('dirpickerPath');
+      const dirpickerGo = document.getElementById('dirpickerGo');
+      const dirpickerUp = document.getElementById('dirpickerUp');
+      const dirpickerUse = document.getElementById('dirpickerUse');
+      const dirpickerStatus = document.getElementById('dirpickerStatus');
+      let pickerCwd = null;
+      let pickerParent = null;
+
+      function pickerNote(text) {
+        dirpickerList.textContent = '';
+        const note = document.createElement('div');
+        note.className = 'drawer-note';
+        note.style.padding = '0 16px';
+        note.textContent = text;
+        dirpickerList.appendChild(note);
+      }
+
+      async function pickerLoad(p) {
+        pickerNote('Loading…');
+        dirpickerStatus.textContent = '';
+        try {
+          const res = await fetch('/api/settings/list-dirs' + (p ? '?p=' + encodeURIComponent(p) : ''));
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+          pickerCwd = body.path;
+          pickerParent = body.parent;
+          dirpickerPath.value = pickerCwd ?? '';
+          // Up is enabled whenever a path is shown: from a drive root it
+          // returns to the drive list (parent null -> pickerLoad('')), from
+          // anywhere else it goes to the real parent.
+          dirpickerUp.disabled = !body.path;
+          dirpickerUse.disabled = !pickerCwd;
+          dirpickerList.textContent = '';
+          const entries = body.path ? body.dirs : body.roots;
+          if (!entries.length) pickerNote('No subfolders here — use this folder, or go up and pick another.');
+          for (const dir of entries) {
+            const item = document.createElement('div');
+            item.className = 'dirpicker-item';
+            item.textContent = (body.path ? '📁 ' : '💽 ') + dir;
+            item.addEventListener('click', () => pickerLoad(dir));
+            dirpickerList.appendChild(item);
+          }
+          if (body.truncated) dirpickerStatus.textContent = 'list truncated at 400 — type a deeper path';
+        } catch (err) {
+          pickerCwd = null;
+          dirpickerUse.disabled = true;
+          pickerNote('Failed: ' + err.message);
+        }
+      }
+
+      function pickerClose() {
+        dirpicker.classList.remove('open');
+        dirpicker.setAttribute('aria-hidden', 'true');
+        document.removeEventListener('keydown', pickerOnKey);
+        dirBrowse.focus();   // back to the Browse button that opened the picker
+      }
+      // Escape dismisses the picker (the hub's drawer/picker layering lesson:
+      // this page has a single layer, so no topmost-first logic is needed).
+      const pickerOnKey = (e) => { if (e.key === 'Escape') pickerClose(); };
+
+      dirBrowse.addEventListener('click', async () => {
+        dirpicker.classList.add('open');
+        dirpicker.setAttribute('aria-hidden', 'false');
+        document.addEventListener('keydown', pickerOnKey);
+        dirpickerUse.disabled = true;
+        pickerCwd = null;
+        dirpickerPath.value = '';
+        dirpickerPath.focus();
+        await pickerLoad('');
+      });
+      document.getElementById('dirpickerClose').addEventListener('click', pickerClose);
+      dirpicker.addEventListener('click', (e) => { if (e.target === dirpicker) pickerClose(); });
+      dirpickerUp.addEventListener('click', () => pickerLoad(pickerParent || ''));
+      dirpickerGo.addEventListener('click', () => {
+        const p = dirpickerPath.value.trim();
+        if (p) pickerLoad(p);
+      });
+      dirpickerPath.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const p = dirpickerPath.value.trim();
+          if (p) pickerLoad(p);
+        }
+      });
+      dirpickerUse.addEventListener('click', () => {
+        if (!pickerCwd) return;
+        pickedDir = pickerCwd;
+        dirState.textContent = 'Will move the archive to: ' + pickedDir + ' — review, then Move & switch.';
+        dirMove.disabled = false;
+        pickerClose();
+      });
+
+      dirMove.addEventListener('click', async () => {
+        if (!pickedDir) return;
+        if (!confirm('Move the whole archive to ' + pickedDir + ' and restart the hub? Once the copy verifies, the hub restarts and the OLD copy is deleted automatically.')) return;
+        dirMove.disabled = true;
+        dirBrowse.disabled = true;
+        dirState.textContent = 'Moving — the hub restarts when the copy verifies. This page reconnects automatically.';
+        try {
+          const res = await fetch('/api/settings/output-dir', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: pickedDir }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok && res.status !== 202) throw new Error(body.error || ('HTTP ' + res.status));
+          // Poll through the restart: connection failures are expected while
+          // the hub is down. The move-out status row carries the live stage
+          // and percent while the copy runs; after the restart the NEW hub
+          // recreates the row (from its move-complete marker) to report
+          // done + the old copy's deletion, so the page never has to guess.
+          const deadline = Date.now() + 600000;
+          const timer = setInterval(async () => {
+            try {
+              const r = await fetch('/api/status');
+              if (!r.ok) {
+                dirState.textContent = 'Hub restarting — waiting for it to come back…';
+                if (Date.now() > deadline) {
+                  clearInterval(timer);
+                  dirState.textContent = 'The hub did not come back within 10 minutes — check the server log at the new location.';
+                }
+                return;
+              }
+              const jobs = await r.json().catch(() => []);
+              if (!applyMoveRow(jobs)) {
+                clearInterval(timer);
+                location.reload();
+              }
+            } catch { /* the hub is down mid-restart: keep polling */ }
+          }, 1500);
+        } catch (err) {
+          dirState.textContent = 'Move failed — ' + err.message;
+          dirMove.disabled = false;
+          dirBrowse.disabled = false;
+        }
+      });
+
+      // ---- Catalog jobs (moved from the drawer; the hub's Activity console
+      // still carries the per-job logs — these state lines carry outcomes) --
+      const catalogRebuildBtn = document.getElementById('catalogRebuild');
+      const catalogUpdateBtn = document.getElementById('catalogUpdate');
+      const catalogProgress = document.getElementById('catalogProgress');
+      const catalogState = document.getElementById('catalogState');
+
+      function describeSources(s) {
+        if (!s) return '';
+        return `sitemap ${s.sitemap ?? '—'} · maps-api ${s['maps-api'] ?? s.mapsApi ?? '—'} · thumbnails ${s.thumbnails ?? '—'}`;
+      }
+
+      // The offline rebuild and the online update share the server's 'catalog'
+      // busy lock, so both buttons go down whenever either runs.
+      function setCatalogBusy(busy) {
+        catalogRebuildBtn.disabled = busy;
+        catalogUpdateBtn.disabled = busy;
+      }
+
+      catalogRebuildBtn.addEventListener('click', async () => {
+        setCatalogBusy(true);
+        catalogState.textContent = 'Rebuilding from local caches…';
+        try {
+          const res = await fetch('/api/catalog/rebuild', { method: 'POST' });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+          catalogState.textContent = `Rebuilt: ${body.games} games · ${body.maps} maps · ${describeSources(body.sources)}`;
+          await Promise.all([refreshCatalog(), loadStorage()]);
+        } catch (err) {
+          catalogState.textContent = 'Rebuild failed: ' + err.message;
+        } finally {
+          setCatalogBusy(false);
+        }
+      });
+
+      // Update (online): a minutes-long job, started (202) and followed
+      // through /api/status — feeding the band under the buttons. On
+      // completion the job's counts line lands in catalogState and the verify
+      // section refetches its catalog. A reload mid-update resumes the poll.
+      let catalogUpdateTimer = null;
+
+      function setCatalogProgress(pct) {
+        catalogProgress.hidden = false;
+        catalogProgress.querySelector('.fill').style.width = Math.max(0, Math.min(100, pct)) + '%';
+      }
+
+      function startCatalogUpdatePoll() {
+        if (catalogUpdateTimer) return;
+        catalogUpdateTimer = setInterval(pollCatalogUpdate, 1000);
+        pollCatalogUpdate();
+      }
+
+      function stopCatalogUpdatePoll() {
+        clearInterval(catalogUpdateTimer);
+        catalogUpdateTimer = null;
+      }
+
+      async function pollCatalogUpdate() {
+        let st = null;
+        try {
+          st = (await (await fetch('/api/status')).json()).find((s) => s.key === 'catalog-update') || null;
+        } catch { return; } // a dropped poll is retried on the next tick
+
+        if (st && ACTIVE.includes(st.status)) {
+          setCatalogProgress(st.progress);
+          catalogState.textContent = 'Updating from upstream… ' + (st.stage || '');
+          return;
+        }
+        stopCatalogUpdatePoll();
+        setCatalogBusy(false);
+        catalogProgress.hidden = true;
+        if (st && st.status === 'error') {
+          catalogState.textContent = 'Update failed: ' + (st.stage || 'see the log');
+          return;
+        }
+        const done = st && (st.logs || []).filter((l) => l.startsWith('update complete:')).pop();
+        catalogState.textContent = done ? done : 'Update finished.';
+        await Promise.all([refreshCatalog(), loadStorage()]);
+      }
+
+      catalogUpdateBtn.addEventListener('click', async () => {
+        setCatalogBusy(true);
+        catalogState.textContent = 'Starting online update…';
+        try {
+          const res = await fetch('/api/catalog/update', { method: 'POST' });
+          const body = await res.json().catch(() => ({}));
+          if (res.status === 409) {
+            catalogState.textContent = 'Busy — a ' + (body.current || 'catalog') + ' job is already running.';
+            setCatalogBusy(false);
+            return;
+          }
+          if (!res.ok && res.status !== 202) throw new Error(body.error || ('HTTP ' + res.status));
+          catalogState.textContent = 'Updating from upstream — sitemap + maps API per their caches, covers re-probed.';
+          startCatalogUpdatePoll();
+        } catch (err) {
+          catalogState.textContent = 'Update failed to start: ' + err.message;
+          setCatalogBusy(false);
+        }
+      });
+
+      // ---- Covers refresh (moved from the drawer) ---------------------------
+      const coversRefreshBtn = document.getElementById('coversRefresh');
+      const coversCancelBtn = document.getElementById('coversCancel');
+      const coversProgress = document.getElementById('coversProgress');
+      const coversState = document.getElementById('coversState');
+      let coversTimer = null;
+      // The job deletes its /api/status row when it ends, so each poll keeps
+      // the newest observation: the outcome text is read from this snapshot
+      // after the row is gone.
+      let coversSnapshot = null;
+
+      function setCoversBusy(busy) {
+        coversRefreshBtn.disabled = busy;
+        coversCancelBtn.hidden = !busy;
+      }
+
+      function setCoversProgress(pct) {
+        coversProgress.hidden = false;
+        coversProgress.querySelector('.fill').style.width = Math.max(0, Math.min(100, pct)) + '%';
+      }
+
+      function startCoversPoll() {
+        if (coversTimer) return;
+        coversSnapshot = null;
+        coversTimer = setInterval(pollCoversRefresh, 1000);
+        pollCoversRefresh();
+      }
+
+      function stopCoversPoll() {
+        clearInterval(coversTimer);
+        coversTimer = null;
+      }
+
+      /** Outcome text from the freshest view of the row (live or last snapshot). */
+      function coversOutcome(view) {
+        if (!view) return 'Cover refresh finished.';
+        const logs = view.logs || [];
+        const err = logs.filter((l) => l.startsWith('ERROR: ')).pop();
+        if (err || view.status === 'error') return 'Cover refresh failed — ' + (err ? err.slice(7) : (view.stage || 'see the log'));
+        const summary = logs.filter((l) => l.startsWith('COVERS-SUMMARY ')).pop();
+        if (summary) return 'Refreshed — ' + summary.slice('COVERS-SUMMARY '.length);
+        const partial = logs.filter((l) => l.startsWith('covers refresh cancelled')).pop();
+        return partial || 'Cover refresh finished.';
+      }
+
+      async function pollCoversRefresh() {
+        let st = null;
+        try {
+          st = (await (await fetch('/api/status')).json()).find((s) => s.key === 'covers-refresh') || null;
+        } catch { return; } // a dropped poll is retried on the next tick
+
+        if (st) coversSnapshot = st;
+
+        if (st && ACTIVE.includes(st.status)) {
+          setCoversProgress(st.progress);
+          coversState.textContent = 'Refreshing covers — ' + (st.stage || 'probing…');
+          return;
+        }
+        stopCoversPoll();
+        setCoversBusy(false);
+        coversProgress.hidden = true;
+        coversState.textContent = coversOutcome(st || coversSnapshot);
+        coversSnapshot = null;
+        await Promise.all([refreshCatalog(), loadStorage()]);
+      }
+
+      coversRefreshBtn.addEventListener('click', async () => {
+        setCoversBusy(true);
+        coversState.textContent = 'Starting cover refresh…';
+        try {
+          const res = await fetch('/api/covers/refresh', { method: 'POST' });
+          const body = await res.json().catch(() => ({}));
+          if (res.status === 409) {
+            coversState.textContent = 'Busy — a ' + (body.current || 'covers') + ' job is already running.';
+            setCoversBusy(false);
+            return;
+          }
+          if (!res.ok && res.status !== 202) throw new Error(body.error || ('HTTP ' + res.status));
+          coversState.textContent = 'Re-probing covers…';
+          startCoversPoll();
+        } catch (err) {
+          coversState.textContent = 'Could not start: ' + err.message;
+          setCoversBusy(false);
+        }
+      });
+
+      coversCancelBtn.addEventListener('click', async () => {
+        coversCancelBtn.disabled = true;
+        try {
+          const res = await fetch('/api/covers/refresh/cancel', { method: 'POST' });
+          if (res.ok) coversState.textContent = 'Cancelling — partial results are kept…';
+        } catch {} finally {
+          coversCancelBtn.disabled = false;
+        }
+      });
+
+      // ---- Verify (moved from the drawer; the hub's map rows keep the
+      // per-map buttons) ------------------------------------------------------
+      const verifyActions = document.getElementById('verifyActions');
+      const verifyState = document.getElementById('verifyState');
+      let catalog = null;
+      let verifySignature = null;
+      // One-second status poll drives the verify buttons' disabled state and
+      // the job-resume checks; a local server answers it for free.
+      let statusByKey = new Map();
+
+      function readyGames() {
+        if (!catalog) return [];
+        return catalog.games
+          .map(g => ({ game: g, ready: g.maps.filter(m => m.status === 'ready').length }))
+          .filter(x => x.ready > 0);
+      }
+
+      function gameVerifyBusy(gameId) {
+        const gst = statusByKey.get('game:' + gameId);
+        if (gst && ACTIVE.includes(gst.status)) return true;
+        const prefix = gameId + '/';
+        for (const st of statusByKey.values()) {
+          if (st.key && st.key.startsWith(prefix) && ACTIVE.includes(st.status)) return true;
+        }
+        return false;
+      }
+
+      function renderVerifySection() {
+        const ready = readyGames();
+        const sig = ready.map(x => x.game.id + ':' + x.ready + ':' + gameVerifyBusy(x.game.id)).join('|');
+        if (sig === verifySignature) return;
+        verifySignature = sig;
+        if (!ready.length) {
+          verifyActions.innerHTML = '<div class="drawer-placeholder" style="flex:1">No ready maps to verify yet.</div>';
+          return;
+        }
+        const total = ready.reduce((a, x) => a + x.ready, 0);
+        let html = '<button class="btn btn-sm primary" data-verify-scope="all"' + (ready.some(x => gameVerifyBusy(x.game.id)) ? ' disabled' : '') + '>Verify all ready (' + total + ')</button>';
+        for (const x of ready) {
+          html += '<button class="btn btn-sm" data-verify-scope="game" data-game="' + escapeHtml(x.game.id) + '"' + (gameVerifyBusy(x.game.id) ? ' disabled' : '') + '>' + escapeHtml(x.game.name) + ' (' + x.ready + ')</button>';
+        }
+        verifyActions.innerHTML = html;
+      }
+
+      verifyActions.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-verify-scope]');
+        if (!btn || btn.disabled) return;
+        const games = btn.dataset.verifyScope === 'all'
+          ? readyGames().filter(x => !gameVerifyBusy(x.game.id))
+          : readyGames().filter(x => x.game.id === btn.dataset.game);
+        if (!games.length) return;
+        btn.disabled = true;
+        let started = 0;
+        let failure = null;
+        // One POST per ready game; each game job then verifies its maps
+        // sequentially under its own lock (maps within a game never do).
+        // Games may all be accepted here, but the server runs at most its
+        // verify-slot bound of `mirror --verify` children at once — extra
+        // jobs park server-side as queued rows and proceed as slots free.
+        for (const x of games) {
+          try {
+            const res = await fetch('/api/games/' + encodeURIComponent(x.game.id) + '/verify', { method: 'POST' });
+            const body = await res.json().catch(() => ({}));
+            if (res.status === 409) {
+              failure = (failure ? failure + '; ' : '') + x.game.name + ': busy — ' + (body.current || 'another job') + ' is running';
+              continue;
+            }
+            if (!res.ok && res.status !== 202) throw new Error(body.error || ('HTTP ' + res.status));
+            started++;
+          } catch (err) {
+            failure = (failure ? failure + '; ' : '') + x.game.name + ': ' + err.message;
+          }
+        }
+        if (failure) verifyState.textContent = 'Verify could not start: ' + failure;
+        else if (started) verifyState.textContent = 'Verify running for ' + started + ' game' + (started === 1 ? '' : 's') + ' — the hub\u2019s Activity console carries the per-map outcomes.';
+        verifySignature = null;
+        renderVerifySection();
+      });
+
+      async function refreshCatalog() {
+        try {
+          const res = await fetch('/api/catalog');
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          catalog = await res.json();
+          verifySignature = null;
+          renderVerifySection();
+        } catch {
+          verifyActions.innerHTML = '<div class="drawer-placeholder" style="flex:1">Could not load the catalog — is the hub running?</div>';
+        }
+      }
+
+      // ---- Storage breakdown (moved from the hub drawer, rebuilt for
+      // readability): a summary header, then per-map rows largest-first —
+      // the API already sorts by total — with bars scaled to the largest map
+      // and exact bytes on hover. Refreshes on job completions too (the
+      // server invalidates its TTL cache when a job touches the tree).
+      const storageBody = document.getElementById('storageBody');
+      let storage = null;
+
+      function fmtMB(n) {
+        if (!n || n < 0) return '—';
+        const mb = n / 1048576;
+        if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB';
+        if (mb >= 100) return Math.round(mb) + ' MB';
+        return mb.toFixed(1) + ' MB';
+      }
+
+      async function loadStorage() {
+        try {
+          const res = await fetch('/api/storage');
+          if (res.ok) storage = await res.json();
+        } catch {}
+        renderStorage();
+      }
+
+      function renderStorage() {
+        if (!storage || !storage.maps.length) {
+          storageBody.innerHTML = '<div class="drawer-placeholder" style="flex:1">No downloaded maps yet.</div>';
+          return;
+        }
+        const largest = Math.max(1, storage.largest);
+        const seg = (v, cls) => v > 0 ? `<span class="${cls}" style="width:${(v / largest * 100).toFixed(2)}%"></span>` : '';
+        // A zero-savings record (a no-op re-run over an already-converted map)
+        // annotates nothing -- "(WebP saved 0 KB)" would read as a defect.
+        const rows = storage.maps.map((m) => `
+          <div class="storage-map" title="${escapeHtml(m.key)} — exact bytes: tiles ${m.tiles.toLocaleString()} · media ${m.media.toLocaleString()} · data ${m.data.toLocaleString()}">
+            <div class="storage-name"><span class="storage-key">${escapeHtml(m.key)}</span><span class="storage-total">${fmtMB(m.total)}</span></div>
+            <div class="storage-bar">${seg(m.tiles, 'storage-seg-tiles')}${seg(m.media, 'storage-seg-media')}${seg(m.data, 'storage-seg-data')}</div>
+            <div class="storage-split">
+              <span><i class="storage-seg-tiles"></i>tiles ${fmtMB(m.tiles)}</span>
+              <span><i class="storage-seg-media"></i>media ${fmtMB(m.media)}${m.mediaSavedBytes > 1024 ? ` (WebP saved ${fmtMB(m.mediaSavedBytes)})` : ''}</span>
+              <span><i class="storage-seg-data"></i>data ${fmtMB(m.data)}</span>
+            </div>
+          </div>`).join('');
+        const t = storage.totals;
+        storageBody.innerHTML = `
+          <div class="storage-summary">
+            <span class="storage-grand">${fmtMB(t.all)}</span>
+            <span>total across ${storage.maps.length} map${storage.maps.length === 1 ? '' : 's'}</span>
+            <span><i class="storage-seg-tiles"></i>tiles ${fmtMB(t.tiles)}</span>
+            <span><i class="storage-seg-media"></i>media ${fmtMB(t.media)}</span>
+            <span><i class="storage-seg-data"></i>data ${fmtMB(t.data)}</span>
+          </div>` + rows;
+      }
+
+      // ---- Diagnostics list (the toggle stays a quick setting in the hub) --
+      const errorsRefresh = document.getElementById('errorsRefresh');
+      const errorsClear = document.getElementById('errorsClear');
+      const errorsList = document.getElementById('errorsList');
+
+      async function loadErrors() {
+        try {
+          const body = await (await fetch('/api/errors?limit=50')).json();
+          errorsList.textContent = body.errors.length
+            ? body.errors.map((e) => '[' + (e.at || '?') + '] ' + (e.level || 'error') + ' ' + e.kind + ': ' + e.message).join('\n')
+            : 'Nothing logged.';
+        } catch {
+          errorsList.textContent = 'Could not read the log.';
+        }
+      }
+      errorsRefresh.addEventListener('click', loadErrors);
+      errorsClear.addEventListener('click', async () => {
+        // The durable diagnostics log is the degradation record the repo's
+        // verification habits rely on; wiping it deserves the same pause as
+        // any other destructive action.
+        if (!confirm('Clear the diagnostics log? The entries in out/.state/errors.log are deleted.')) return;
+        try { await fetch('/api/errors', { method: 'DELETE' }); } catch {}
+        loadErrors();
+      });
+
+      // ---- Status poll: verify buttons, job resumes. Cheap and local. ------
+      let pollTimer = null;
+      async function pollStatus() {
+        try {
+          const statuses = await (await fetch('/api/status')).json();
+          statusByKey = new Map(statuses.map(s => [s.key, s]));
+          renderVerifySection();
+        } catch { /* the page retries on the next tick */ }
+      }
+      function startStatusPoll() {
+        if (pollTimer) return;
+        pollTimer = setInterval(pollStatus, 1000);
+      }
+
+      // ---- Init --------------------------------------------------------------
+      // Deep links: settings.html#proxy etc. land on the section, below the
+      // sticky header (scroll-margin-top handles the offset).
+      const hash = location.hash.slice(1);
+      if (hash) {
+        const target = document.getElementById(hash);
+        if (target) setTimeout(() => target.scrollIntoView(), 0);
+      }
+      loadProxySettings();
+      loadArchiveRoot();
+      refreshCatalog();
+      loadStorage();
+      loadErrors();
+      pollStatus();
+      startStatusPoll();
+      (async () => {
+        // A reload mid-job resumes the page's polls the same way the hub
+        // resumes its map rows.
+        try {
+          const statuses = await (await fetch('/api/status')).json();
+          const cu = statuses.find((s) => s.key === 'catalog-update');
+          if (cu && ACTIVE.includes(cu.status)) {
+            setCatalogBusy(true);
+            catalogState.textContent = 'Updating from upstream… ' + (cu.stage || '');
+            startCatalogUpdatePoll();
+          }
+          const cr = statuses.find((s) => s.key === 'covers-refresh');
+          if (cr && ACTIVE.includes(cr.status)) {
+            setCoversBusy(true);
+            coversState.textContent = 'Refreshing covers — ' + (cr.stage || 'probing…');
+            startCoversPoll();
+          }
+        } catch { /* best effort */ }
+      })();
+    })();
+  </script>
+</body>
+</html>

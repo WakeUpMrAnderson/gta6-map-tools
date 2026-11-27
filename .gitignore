@@ -1,0 +1,39 @@
+# Downloaded tiles and mirrored assets — reproducible from source, not committed.
+out/*
+# ...but the viewer is hand-written source, not generated. Track it.
+!out/viewer/
+
+dist/
+
+# Probe results: large, machine-specific, regenerable via the mini tests.
+probe-cache.json
+
+# Generated state: rebuilt by the hub / build-catalog, not source.
+src/lib/maps.generated.json
+out/viewer/thumbnails.json
+out/viewer/thumbnails-v2.json
+
+# Ad-hoc probe scripts and their outputs.
+tmp-*
+
+node_modules/
+.DS_Store
+
+# retired graft index cache (replaced by the codebase-memory MCP, 2026-11-03).
+/graft/
+
+# Downloader proxy setting (BACKLOG 2d) — machine-local by design and the one
+# place a real proxy address is allowed to live. Never committed.
+/settings.json
+
+# Local agent/tooling state — machine-local, not committed.
+/.zcode/
+/.serena/
+/.claude/
+/.mcp.json
+/.ignore
+
+/.zcodeignore
+
+# npm creates this on install -- the pinned sharp version in package.json is the drift control, never a lockfile.
+package-lock.json

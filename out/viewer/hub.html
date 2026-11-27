@@ -1,0 +1,1273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MapGenie Offline — Hub</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      /* Native selects/options render dark like everything else. CSS has no
+         // comments — an earlier "// note" here silently swallowed the --bg
+         declaration behind it (CSS error recovery ate it as one bad
+         declaration), leaving a transparent body and an unreadable light
+         select popup. Measured 2026-11-22. */
+      color-scheme: dark;
+      --bg: #0a0a0c;
+      --bg-elevated: #121218;
+      --fg: #d8d8dc;
+      --muted: #8a8a94;
+      --accent: #7aa2f7;
+      --accent-dim: rgba(122, 162, 247, 0.15);
+      --accent-text: #0a0e1a;
+      --danger: #f7768e;
+      --danger-dim: rgba(247, 118, 142, 0.15);
+      --card: rgba(18, 18, 22, 0.88);
+      --border: rgba(255, 255, 255, 0.08);
+      --glass: rgba(255, 255, 255, 0.04);
+      --glass-border: rgba(255, 255, 255, 0.1);
+      --radius: 16px;
+      --radius-sm: 10px;
+      --shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+      --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.3);
+      --transition: 200ms cubic-bezier(0.4, 0, 0.2, 1);
+      --spring: 300ms cubic-bezier(0.4, 0, 0.2, 1);
+      --ease-out: 400ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      :root { --transition: 0ms; --spring: 0ms; --ease-out: 0ms; }
+      * { animation: none !important; transition: none !important; }
+    }
+    html, body { height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, sans-serif; line-height: 1.5; }
+    body { display: flex; flex-direction: column; overflow: hidden; }
+
+    /* Header */
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 16px 24px; background: var(--bg-elevated);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+    }
+    header h1 { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
+    .header-actions { display: flex; gap: 12px; align-items: center; }
+    .btn {
+      appearance: none; border: none; border-radius: var(--radius-sm);
+      padding: 8px 16px; font-size: 0.875rem; font-weight: 500;
+      background: var(--glass); color: var(--fg); cursor: pointer;
+      border: 1px solid var(--glass-border);
+      transition: background var(--transition), transform var(--transition), opacity var(--transition), border-color var(--transition);
+      -webkit-tap-highlight-color: transparent;
+    }
+    a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+    .btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.45; cursor: default; }
+    .btn.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+    .btn.primary:hover:not(:disabled) { background: #8db2ff; }
+    .btn.danger { background: var(--danger-dim); color: var(--danger); border-color: rgba(247, 118, 142, 0.35); }
+    .btn.danger:hover:not(:disabled) { background: rgba(247, 118, 142, 0.22); }
+    .btn.ghost { background: transparent; }
+    .btn-sm { padding: 6px 12px; font-size: 0.75rem; border-radius: 8px; }
+    .btn[hidden] { display: none !important; }
+
+    /* Search */
+    .field { position: relative; }
+    #filterInput {
+      width: 280px; padding: 8px 14px 8px 38px;
+      background: var(--glass); border: 1px solid var(--glass-border);
+      border-radius: 999px; color: var(--fg); font-size: 0.875rem;
+      transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
+    }
+    #filterInput::placeholder { color: var(--muted); }
+    #filterInput:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+    .field-icon { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--muted); pointer-events: none; }
+
+    /* Tab bar */
+    .tab-bar { display: flex; gap: 8px; margin: 0 auto 20px; }
+    .tab {
+      appearance: none; border: 1px solid var(--glass-border);
+      border-radius: 999px; padding: 8px 16px;
+      font-size: 0.875rem; font-weight: 500; color: var(--muted);
+      background: var(--glass); cursor: pointer;
+      transition: background var(--transition), color var(--transition), border-color var(--transition);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tab:hover { background: rgba(255, 255, 255, 0.08); }
+    .tab[aria-pressed="true"] { background: var(--accent-dim); color: var(--accent); border-color: rgba(122, 162, 247, 0.35); }
+    /* Catalog sort selector: styled like a tab pill but with the native
+       chevron (color-scheme: dark keeps the dropdown readable). */
+    .sort-select {
+      appearance: none; -webkit-appearance: none;
+      border: 1px solid var(--glass-border); border-radius: 999px;
+      padding: 8px 26px 8px 14px; margin-left: 10px;
+      font-size: 0.875rem; font-weight: 500; color: var(--fg);
+      background: var(--glass) url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" stroke="%238a8a94" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>') no-repeat right 12px center;
+      cursor: pointer;
+      transition: border-color var(--transition);
+    }
+    .sort-select:hover { background-color: rgba(255, 255, 255, 0.08); }
+    .sort-select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+    /* Belt and braces for the popup: color-scheme: dark should style the
+       native option list, but explicit colors keep it readable on builds
+       that ignore it. */
+    .sort-select option { background: var(--bg-elevated); color: var(--fg); }
+    /* Series label under a game's title (Series sort legibility). */
+    .game-titlebox { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .series-badge { font-size: 0.66rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Main content */
+    main { flex: 1; overflow-y: auto; padding: 24px; }
+    .games-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 20px;
+
+      margin: 0 auto;
+    }
+    .game-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      transition: transform var(--spring), box-shadow var(--spring), border-color var(--spring);
+    }
+    .game-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); border-color: rgba(122, 162, 247, 0.4); }
+    .game-thumb { width: 100%; aspect-ratio: 16/9; object-fit: cover; background: var(--bg); display: block; }
+    .game-thumb-placeholder { width: 100%; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--muted); font-size: 0.875rem; }
+    .game-header {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border);
+    }
+    .game-title { font-size: 1.05rem; font-weight: 600; letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .game-header-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+    /* Card-level aggregate progress (Apple-style hairline) */
+    .card-progress { height: 3px; background: rgba(255, 255, 255, 0.05); overflow: hidden; }
+    .card-progress .fill {
+      height: 100%; width: 0%;
+      background: var(--accent);
+      transform-origin: left;
+      transition: width var(--ease-out);
+      box-shadow: 0 0 8px rgba(0, 212, 170, 0.5);
+    }
+
+    .game-maps { padding: 4px 16px 8px; }
+    .map-item {
+      position: relative;
+      display: flex; flex-direction: column; align-items: stretch;
+      gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--border);
+    }
+    .map-item .map-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    /* Live progress line (H4): stage + percent as TEXT, not just the hairline
+       bar and a hover-only badge title. Visible only while a job runs. */
+    .map-live { font-size: 0.72rem; color: var(--accent); font-variant-numeric: tabular-nums; min-height: 0; }
+    .map-item.collapsed { display: none; }
+    .game-maps.expanded .map-item.collapsed { display: flex; }
+    .map-toggle { width: 100%; margin-top: 8px; }
+    .map-item:last-child { border-bottom: none; }
+    .map-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .map-name { font-size: 0.875rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .map-meta { display: flex; align-items: center; gap: 8px; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .map-size { color: var(--muted); }
+
+    /* Per-map hairline progress, pinned to the row's bottom edge */
+    .map-progress {
+      position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
+      background: transparent; overflow: hidden;
+      opacity: 0; transition: opacity var(--transition);
+      pointer-events: none;
+    }
+    .map-item.active .map-progress { opacity: 1; background: rgba(255, 255, 255, 0.06); }
+    .map-progress .fill {
+      height: 100%; width: 0%;
+      background: var(--accent);
+      transition: width var(--ease-out);
+      box-shadow: 0 0 6px rgba(0, 212, 170, 0.55);
+    }
+
+    .status-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 2px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 600;
+      white-space: nowrap;
+      transition: background var(--transition), color var(--transition);
+    }
+    .status-not-added { background: rgba(255, 255, 255, 0.06); color: var(--muted); }
+    .status-downloading { background: var(--accent-dim); color: var(--accent); }
+    .status-building { background: rgba(0, 150, 255, 0.15); color: #4dabff; }
+    .status-removing { background: var(--danger-dim); color: var(--danger); }
+    .status-ready { background: rgba(122, 162, 247, 0.2); color: var(--accent); }
+    .status-error { background: var(--danger-dim); color: var(--danger); }
+    .status-verifying { background: rgba(0, 150, 255, 0.15); color: #4dabff; }
+    .status-nomedia { background: rgba(255, 165, 0, 0.12); color: #ffa500; }
+    .pin-images-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted); cursor: pointer; user-select: none; }
+    .pin-images-toggle input { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+    /* Last verify outcome (BACKLOG 2c), rendered beside the status badge */
+    .verify-ok { background: rgba(0, 212, 170, 0.12); color: var(--accent); }
+    .verify-bad { background: var(--danger-dim); color: var(--danger); }
+
+    .map-actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+    /* Empty state */
+    .empty-state { text-align: center; padding: 60px 24px; color: var(--muted); }
+    .empty-state svg { width: 64px; height: 64px; margin-bottom: 16px; opacity: 0.5; }
+
+    /* Log Console */
+    .log-console {
+      position: fixed; bottom: 0; left: 0; right: 0;
+      background: var(--bg-elevated); border-top: 1px solid var(--border);
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      transform: translateY(calc(100% - 48px));
+      transition: transform var(--spring);
+      z-index: 200; max-height: 60vh;
+    }
+    .log-console.open { transform: translateY(0); }
+    .log-console.dragging { transition: none; }   /* the panel tracks the pointer 1:1; the spring resumes on release */
+    .log-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; border-bottom: 1px solid var(--border); cursor: grab; user-select: none; }
+    .log-header.dragging { cursor: grabbing; }
+    #logChevron { transition: transform var(--transition); min-width: 34px; }
+    .log-console:not(.open) #logChevron { transform: rotate(-90deg); }
+    .log-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 0.875rem; }
+    .log-title svg { width: 18px; height: 18px; color: var(--accent); }
+    .log-controls { display: flex; gap: 8px; }
+    .log-content { overflow-y: auto; padding: 12px 20px; max-height: calc(60vh - 48px); transition: max-height var(--spring), opacity var(--spring), padding var(--spring); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; line-height: 1.6; cursor: text; }
+    .log-line { padding: 2px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; word-break: break-word; }
+    .log-key { color: var(--muted); margin-right: 8px; }
+    .log-line:last-child { border-bottom: none; }
+    .log-line.error { color: var(--danger); }
+    .log-line.warn { color: #ffa500; }
+    .log-line.info { color: var(--accent); }
+    .log-line.debug { color: var(--muted); }
+    .log-empty { color: var(--muted); text-align: center; padding: 40px 0; }
+
+    .hidden { display: none !important; }
+
+    /* Maintenance drawer (BACKLOG 2): a right-hand slide-over, never in the
+       main view. One section per concern; opened by the header gear. */
+    #drawerToggle { display: inline-flex; align-items: center; padding: 8px 10px; }
+    #drawerToggle svg { width: 16px; height: 16px; display: block; }
+    .drawer-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5);
+      opacity: 0; pointer-events: none;
+      transition: opacity var(--transition);
+      z-index: 300;
+    }
+    .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+    .drawer {
+      position: fixed; top: 0; right: 0; bottom: 0;
+      width: 340px; max-width: 90vw;
+      background: var(--bg-elevated); border-left: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      transform: translateX(100%);
+      transition: transform var(--spring);
+      z-index: 301;
+      display: flex; flex-direction: column;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 14px 20px; border-bottom: 1px solid var(--border);
+    }
+    .drawer-title { font-weight: 600; font-size: 0.95rem; }
+    .drawer-body {
+      flex: 1; overflow-y: auto; padding: 18px 20px;
+      display: flex; flex-direction: column; gap: 22px;
+    }
+    .drawer-section h3 {
+      font-size: 0.7rem; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted); margin-bottom: 10px;
+    }
+    .drawer-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .drawer-note { font-size: 0.75rem; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+    .skeleton-card { pointer-events: none; }
+    .skeleton-card .sk { background: var(--glass); border-radius: 6px; animation: sk-pulse 1.4s ease-in-out infinite; }
+    .skeleton-card .sk-thumb { height: 150px; margin: -1px -1px 0; border-radius: var(--radius) var(--radius) 0 0; }
+    .skeleton-card .sk-line { height: 12px; margin: 10px 16px; }
+    .skeleton-card .sk-line.w60 { width: 60%; }
+    @keyframes sk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+    .drawer-placeholder { display: flex; align-items: center; }
+    .storage-map { margin-bottom: 12px; }
+    .storage-map .storage-name { display: flex; justify-content: space-between; font-size: 0.8rem; margin-bottom: 4px; }
+    .storage-map .storage-name .storage-total { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .storage-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--glass); }
+    .storage-bar span { display: block; height: 100%; }
+    .storage-seg-tiles { background: #7aa2f7; }
+    .storage-seg-media { background: #e0af68; }
+    .storage-seg-data { background: #bb9af7; }
+    .storage-split { display: flex; gap: 12px; font-size: 0.7rem; color: var(--muted); margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .storage-split i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 4px; }
+    .storage-footer { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .drawer-input {
+      width: 100%; padding: 8px 12px;
+      background: var(--glass); border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm); color: var(--fg); font-size: 0.8rem;
+      transition: border-color var(--transition), box-shadow var(--transition);
+    }
+    .drawer-input::placeholder { color: var(--muted); }
+    .drawer-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
+    .drawer-placeholder {
+      font-size: 0.8rem; color: var(--muted); padding: 10px 12px;
+      border: 1px dashed var(--glass-border); border-radius: var(--radius-sm);
+      background: var(--glass);
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.15); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>MapGenie Offline</h1>
+    <div class="header-actions">
+      <div class="field">
+        <svg class="field-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+        <input id="filterInput" type="text" placeholder="Filter games or maps" aria-label="Filter games or maps" autocomplete="off" spellcheck="false">
+      </div>
+      <label class="pin-images-toggle" title="Also download the per-pin click-to-view screenshots when downloading. They are the bulk of the archive (often 90%+); leave off to add lean maps and fetch images per map later.">
+        <input type="checkbox" id="pinImagesOpt"> Pin images
+      </label>
+      <button id="logToggle" class="btn" aria-expanded="false" aria-controls="logConsole">Logs</button>
+      <button id="drawerToggle" class="btn" aria-expanded="false" aria-controls="drawer" aria-label="Maintenance" title="Maintenance">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.09a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+      </button>
+    </div>
+  </header>
+
+  <main>
+    <div class="tab-bar">
+      <button id="tabAll" class="tab" aria-pressed="true">All games</button>
+      <button id="tabDownloaded" class="tab" aria-pressed="false">Downloaded</button>
+      <select id="sortSelect" class="sort-select" aria-label="Sort games" title="Sort games — the mapgenie site's own four">
+        <option value="featured">Featured</option>
+        <option value="latest">Latest</option>
+        <option value="az">A–Z</option>
+        <option value="series">Series</option>
+      </select>
+    </div>
+    <div id="gamesGrid" class="games-grid"></div>
+    <div id="emptyState" class="empty-state hidden">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+      <p id="emptyMessage">No games match your search.</p>
+    </div>
+  </main>
+
+  <div id="logConsole" class="log-console" aria-hidden="true">
+    <div id="logHeader" class="log-header">
+      <div class="log-title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m8 6-6 6 6 6"></path><path d="m16 6 6 6-6 6"></path></svg>
+        <span>Activity</span>
+      </div>
+      <div class="log-controls">
+        <button id="logChevron" class="btn btn-sm" aria-label="Close log" title="Open / close">▾</button>
+        <button id="logCopy" class="btn btn-sm" aria-label="Copy logs">Copy</button>
+        <button id="logClear" class="btn btn-sm" aria-label="Clear logs">Clear</button>
+      </div>
+    </div>
+    <div id="logContent" class="log-content" aria-live="polite">
+      <div class="log-empty">No operations yet. Download a map to see logs here.</div>
+    </div>
+  </div>
+
+  <div id="drawerBackdrop" class="drawer-backdrop" aria-hidden="true"></div>
+  <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-label="Quick settings" aria-hidden="true">
+    <div class="drawer-header">
+      <span class="drawer-title">Quick settings</span>
+      <button id="drawerClose" class="btn btn-sm" aria-label="Close quick settings">Close</button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-section">
+        <h3>Proxy</h3>
+        <div id="proxyState" class="drawer-note" style="margin-top:0;">Reading current setting…</div>
+        <div class="drawer-row" style="margin-top:10px; gap:6px;">
+          <a class="btn btn-sm" href="settings.html#proxy">Change in Settings</a>
+        </div>
+      </section>
+      <section class="drawer-section">
+        <h3>Downloads</h3>
+        <div class="drawer-row">
+          <label for="concurrencyInput" style="align-self:center">Parallel maps</label>
+          <input id="concurrencyInput" class="drawer-input" type="number" min="1" max="2" step="1" style="max-width:80px" aria-label="Parallel map downloads">
+        </div>
+        <div class="drawer-note" id="concurrencyState">1 = one map at a time (default).</div>
+      </section>
+      <section class="drawer-section">
+        <h3>Diagnostics</h3>
+        <div class="drawer-row">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none">
+            <input type="checkbox" id="errorLogToggle"> Write warnings &amp; errors to the log
+          </label>
+        </div>
+        <div class="drawer-row" style="margin-top:10px; gap:6px;">
+          <a class="btn btn-sm" href="settings.html#diagnostics">Open the log in Settings</a>
+        </div>
+      </section>
+      <section class="drawer-section">
+        <h3>Storage</h3>
+        <div id="storageSummary" class="drawer-note" style="margin-top:0;">Loading…</div>
+        <div class="drawer-row" style="margin-top:10px; gap:6px;">
+          <a class="btn btn-sm" href="settings.html#storage">See the breakdown in Settings</a>
+        </div>
+      </section>
+      <a class="btn primary" href="settings.html" style="justify-content:center;">Open all settings</a>
+      <div class="drawer-note" style="margin-top:-12px;">Catalog jobs, covers, verify-all, the archive location and its move flow, and the diagnostics log live on the settings page.</div>
+    </div>
+  </aside>
+
+  <script>
+    (function() {
+      'use strict';
+
+      const ACTIVE = ['downloading', 'building', 'removing', 'verifying'];
+
+      // Which game cards the user expanded ("Show N more"). A Set survives
+      // the grid's re-renders — filter typing, tab switch, job completion —
+      // because renderGames rebuilds every card; the old class-only state
+      // collapsed every expanded card the moment any render ran (live-observed
+      // mid-drive 2026-11-22: a finished verify re-rendered the grid and ate
+      // the expansion). Session-only: a fresh page starts collapsed.
+      const expandedGames = new Set();
+
+      const STATUS = {
+        'not-added': { label: 'Not downloaded', class: 'status-not-added' },
+        'downloading': { label: 'Downloading', class: 'status-downloading' },
+        'verifying': { label: 'Verifying', class: 'status-verifying' },
+        'building': { label: 'Building', class: 'status-building' },
+        'removing': { label: 'Removing', class: 'status-removing' },
+        'ready': { label: 'Ready', class: 'status-ready' },
+        'error': { label: 'Error', class: 'status-error' },
+      };
+
+      let catalog = null;
+      let verifyRecords = {};
+      let statusByKey = new Map();
+      let logVisible = false;
+      let dragStartY = 0;
+      let consoleStartY = 0;
+      let pollTimer = null;
+      let pollIdle = 0;
+      let activeTab = localStorage.getItem('hubTab') === 'downloaded' ? 'downloaded' : 'all';
+      // Catalog sort — the mapgenie site's own four (featured / latest /
+      // a-z / series, the exact dropdown on mapgenie.io/games). 'featured'
+      // needs NO client sort: catalog.json's stored order is
+      // featured-ascending (build-catalog, lib/catalog.mjs featuredCompare),
+      // so the default view simply renders what the server sent. The choice
+      // persists like the tab filter does.
+      let activeSort = ['featured', 'latest', 'az', 'series'].includes(localStorage.getItem('hubSort'))
+        ? localStorage.getItem('hubSort')
+        : 'featured';
+      const sortSelect = document.getElementById('sortSelect');
+      sortSelect.value = activeSort;
+      sortSelect.addEventListener('change', () => {
+        activeSort = sortSelect.value;
+        localStorage.setItem('hubSort', activeSort);
+        if (catalog) renderGames();
+        updateLive();
+      });
+
+      /** The games array in the active sort's order. */
+      function sortedGames() {
+        if (activeSort === 'featured') return catalog.games;
+        const games = [...catalog.games];
+        const fo = (g) => (g.featuredOrder ?? Number.MAX_SAFE_INTEGER);
+        const rel = (g) => (g.releaseDate ? new Date(g.releaseDate).getTime() : 0);
+        const disc = (g) => (g.discoveredAt ? new Date(g.discoveredAt).getTime() : 0);
+        const name = (g) => (g.name || g.id).toLowerCase();
+        if (activeSort === 'latest') {
+          // Newest discoveries first — the point of the sort: after an
+          // online update, games the catalog just learned about sit at the
+          // top. Ties (the common case: one stamp per build) fall to the
+          // site's release date, then the featured rank.
+          return games.sort((a, b) =>
+            disc(b) - disc(a) || rel(b) - rel(a) || fo(a) - fo(b) ||
+            (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
+        }
+        if (activeSort === 'series') {
+          // The site's own series groups, in the site's order; ungrouped
+          // games last, featured rank within each bucket.
+          return games.sort((a, b) => {
+            const ra = a.series?.rank ?? Number.MAX_SAFE_INTEGER;
+            const rb = b.series?.rank ?? Number.MAX_SAFE_INTEGER;
+            if (ra !== rb) return ra - rb;
+            if (ra !== Number.MAX_SAFE_INTEGER && a.series.pos !== b.series.pos) return a.series.pos - b.series.pos;
+            return fo(a) - fo(b) || (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0);
+          });
+        }
+        // 'az'
+        return games.sort((a, b) => (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
+      }
+      // Pin images are opt-in for adds (BACKLOG 9); the choice persists like
+      // the tab filter does.
+      const pinImagesOpt = document.getElementById('pinImagesOpt');
+      pinImagesOpt.checked = localStorage.getItem('hubPinImages') === 'true';
+      // The checkbox silently changes every Download's payload (the images
+      // are often 90%+ of the archive), but it lives in the header, far from
+      // the buttons it modifies — so the buttons carry the state themselves
+      // ("Download + images") at the point of click (H5).
+      const addLabel = () => pinImagesOpt.checked ? 'Download + images' : 'Download';
+      const addAllLabel = () => pinImagesOpt.checked ? 'Download all + images' : 'Download all';
+      function relabelAddButtons() {
+        for (const btn of gamesGrid.querySelectorAll('button[data-role="primary"][data-action="add"]')) btn.textContent = addLabel();
+        for (const btn of gamesGrid.querySelectorAll('button[data-role="game-primary"][data-action="download-all"]')) btn.textContent = addAllLabel();
+      }
+      pinImagesOpt.addEventListener('change', () => {
+        localStorage.setItem('hubPinImages', String(pinImagesOpt.checked));
+        relabelAddButtons();
+      });
+
+      const gamesGrid = document.getElementById('gamesGrid');
+      const emptyState = document.getElementById('emptyState');
+      const searchInput = document.getElementById('filterInput');
+      const tabAll = document.getElementById('tabAll');
+      const tabDownloaded = document.getElementById('tabDownloaded');
+      const emptyMessage = document.getElementById('emptyMessage');
+      const logConsole = document.getElementById('logConsole');
+      const logHeader = document.getElementById('logHeader');
+      const logContent = document.getElementById('logContent');
+      const logChevron = document.getElementById('logChevron');
+      // The chevron is wired in the log-console block below: it drives the
+      // same single open/closed state as everything else (the old separate
+      // .collapsed class could render an open drawer with hidden content
+      // that no button would then fix).
+
+      const logToggle = document.getElementById('logToggle');
+
+      const logClear = document.getElementById('logClear');
+      const logCopy = document.getElementById('logCopy');
+      const drawer = document.getElementById('drawer');
+      const drawerBackdrop = document.getElementById('drawerBackdrop');
+      const drawerToggle = document.getElementById('drawerToggle');
+      const drawerClose = document.getElementById('drawerClose');
+      // Quick-settings drawer only: the proxy section is a status line here
+      // (the full save/validate flow lives on settings.html#proxy), catalog /
+      // covers / verify / archive / diagnostics-list all moved to the
+      // settings page with their handlers. Storage likewise: a one-line
+      // summary here, the per-map diagrams on settings.html#storage.
+      const proxyState = document.getElementById('proxyState');
+      const storageSummary = document.getElementById('storageSummary');
+
+      function debounce(fn, ms) {
+        let timer = null;
+        return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+      }
+
+      function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+      }
+
+      function formatBytes(b) {
+        if (!b || b < 0) return '—';
+        const mb = b / 1048576;
+        if (mb >= 1024) return (mb / 1024).toFixed(1) + ' GB';
+        if (mb >= 100) return Math.round(mb) + ' MB';
+        return mb.toFixed(1) + ' MB';
+      }
+
+      // Catalog lookup by map key ('<game>/<slug>'), for confirm dialogs that
+      // quote the map's measured size before a destructive action.
+      function findMap(key) {
+        if (!catalog) return null;
+        for (const g of catalog.games) {
+          for (const m of g.maps) {
+            if (g.id + '/' + m.slug === key) return { game: g, map: m };
+          }
+        }
+        return null;
+      }
+
+      // Pin-image bytes for a key from the storage snapshot (page-load data —
+      // close enough for a confirm line, never for anything authoritative).
+      function mediaBytesOf(key) {
+        return storage?.maps.find((m) => m.key === key)?.media ?? 0;
+      }
+
+      function verifyAge(iso) {
+        const ms = Date.now() - new Date(iso).getTime();
+        if (!Number.isFinite(ms) || ms < 0) return 'just now';
+        const m = Math.floor(ms / 60000);
+        if (m < 1) return 'just now';
+        if (m < 60) return m + 'm ago';
+        const h = Math.floor(m / 60);
+        if (h < 24) return h + 'h ago';
+        return Math.floor(h / 24) + 'd ago';
+      }
+
+      /** The row badge for a map's last verify outcome: counts + age (BACKLOG 2c). */
+      function verifyBadgeHtml(rec) {
+        const age = verifyAge(rec.checkedAt);
+        const counts = rec.present + '/' + rec.expected + ' tiles · ' + rec.missing + ' missing · ' + rec.sizeMismatch + ' size mismatch';
+        if (rec.ok) {
+          return '<span class="status-badge verify-ok" data-role="verify-badge" title="Verified ' + escapeHtml(counts) + ' — ' + escapeHtml(rec.checkedAt) + '">✓ verified · ' + age + '</span>';
+        }
+        let label = '✗ ' + rec.missing + ' missing';
+        if (rec.sizeMismatch) label += ' · ' + rec.sizeMismatch + ' size';
+        return '<span class="status-badge verify-bad" data-role="verify-badge" title="Verify found gaps: ' + escapeHtml(counts) + ' — ' + escapeHtml(rec.checkedAt) + ' — re-download to fix">' + escapeHtml(label) + ' · ' + age + '</span>';
+      }
+
+      /** Last verify outcomes for every verified map, keyed by map key (BACKLOG 2c). */
+      async function loadVerifyRecords() {
+        try {
+          const res = await fetch('/api/verify');
+          if (res.ok) verifyRecords = ((await res.json()).records) || {};
+        } catch {}
+      }
+
+      // Storage summary (BACKLOG 8): one fetch per catalog load — the full
+      // breakdown with its per-map diagrams lives on settings.html#storage;
+      // the drawer keeps only the one-line total for a quick glance.
+      async function loadStorageSummary() {
+        const el = storageSummary;
+        if (!el) return;
+        try {
+          const res = await fetch('/api/storage');
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const s = await res.json();
+          const t = s.totals;
+          el.textContent = s.maps.length
+            ? `Total ${(t.all / 1048576 >= 1024 ? (t.all / 1073741824).toFixed(1) + ' GB' : Math.round(t.all / 1048576) + ' MB')} across ${s.maps.length} map${s.maps.length === 1 ? '' : 's'} — tiles ${(t.tiles / 1048576).toFixed(0)} MB · media ${(t.media / 1048576).toFixed(0)} MB · data ${(t.data / 1048576).toFixed(0)} MB`
+            : 'No downloaded maps yet.';
+        } catch {
+          el.textContent = 'Could not read the storage totals.';
+        }
+      }
+
+      async function loadCatalog() {
+        try {
+          const res = await fetch('/api/catalog');
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          catalog = await res.json();
+          await Promise.all([loadVerifyRecords(), loadStorageSummary()]);
+          renderGames();
+          updateLive();
+        } catch (e) {
+          console.error('Failed to load catalog:', e);
+          gamesGrid.innerHTML = '<div class="empty-state"><p>Failed to load catalog: ' + escapeHtml(e.message) + '</p></div>';
+        }
+      }
+
+      function matchesQuery(game, map) {
+        const q = searchInput.value.toLowerCase().trim();
+        if (!q) return true;
+        return map.title.toLowerCase().includes(q) || game.name.toLowerCase().includes(q);
+      }
+
+      function renderGames() {
+        gamesGrid.innerHTML = '';
+        let hasVisible = false;
+
+        for (const game of sortedGames()) {
+          const visibleMaps = game.maps.filter(m => matchesQuery(game, m) && (activeTab !== 'downloaded' || m.status === 'ready'));
+          if (visibleMaps.length === 0) continue;
+          hasVisible = true;
+
+          const card = document.createElement('div');
+          card.className = 'game-card';
+          card.dataset.gameId = game.id;
+
+          const thumbUrl = game.thumbnail || game.maps[0]?.thumbnail;
+          const thumbHtml = thumbUrl
+            ? '<img class="game-thumb" src="' + escapeHtml(thumbUrl) + '" alt="' + escapeHtml(game.name) + '" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement(\'div\'),{className:\'game-thumb-placeholder\',textContent:\'No cover\'}))">'
+            : '<div class="game-thumb-placeholder">No cover</div>';
+
+          let mapsHtml = '';
+          let mapIndex = 0;
+          for (const map of visibleMaps) {
+            const key = game.id + '/' + map.slug;
+            const collapsedCls = mapIndex >= 3 ? ' collapsed' : '';
+            mapIndex++;
+            const status = STATUS[map.status] || STATUS['not-added'];
+            const sizeText = map.sizeBytes ? formatBytes(map.sizeBytes) : '—';
+            const sizeTip = map.sizeSource === 'disk' ? 'Measured on disk'
+              : map.sizeSource === 'census' ? 'Measured via CDN census'
+              : 'Not yet measured';
+            const rec = verifyRecords[key];
+            mapsHtml += '<div class="map-item' + collapsedCls + '" data-map-key="' + escapeHtml(key) + '">' +
+              '<div class="map-info">' +
+                '<span class="map-name">' + escapeHtml(map.title) + '</span>' +
+                '<div class="map-meta">' +
+                  '<span class="map-size" title="' + sizeTip + '">' + sizeText + '</span>' +
+                  '<span class="status-badge ' + status.class + '">' + status.label + '</span>' +
+                  (map.status === 'ready' && map.mediaState === 'absent'
+                    ? '<span class="status-badge status-nomedia" title="Pin images not downloaded — the map itself is complete; the click-to-view screenshots are missing">no media</span>'
+                    : '') +
+                  (rec ? verifyBadgeHtml(rec) : '') +
+                '</div>' +
+              '</div>' +
+              '<div class="map-live" hidden></div>' +
+              '<div class="map-actions">' +
+                '<a class="btn btn-sm view" data-role="view" href="/viewer/index.html#map=' + escapeHtml(key) + '" hidden>View</a>' +
+                '<button class="btn btn-sm ghost" data-role="verify" data-scope="map" data-key="' + escapeHtml(key) + '" data-action="verify" hidden>Verify</button>' +
+                (map.status === 'ready'
+                  ? '<button class="btn btn-sm ghost" data-role="media" data-scope="map" data-key="' + escapeHtml(key) + '" data-action="' + (map.mediaState === 'local' ? 'removemedia' : 'media') + '">' + (map.mediaState === 'local' ? 'Del images' : 'Get images') + '</button>'
+                  : '') +
+                '<button class="btn btn-sm primary" data-role="primary" data-scope="map" data-key="' + escapeHtml(key) + '" data-action="add">' + addLabel() + '</button>' +
+                '<button class="btn btn-sm danger" data-role="secondary" data-scope="map" data-key="' + escapeHtml(key) + '" data-action="remove" hidden>Remove</button>' +
+              '</div>' +
+              '<div class="map-progress"><div class="fill"></div></div>' +
+            '</div>';
+          }
+
+          const hiddenCount = visibleMaps.length - 3;
+          const expanded = expandedGames.has(game.id);
+          if (hiddenCount > 0) {
+            mapsHtml += '<button class="btn btn-sm ghost map-toggle" data-role="map-toggle">' + (expanded ? 'Show less' : 'Show ' + hiddenCount + ' more') + '</button>';
+          }
+
+          const gameBtn = activeTab === 'all' && game.maps.length > 1
+            ? '<button class="btn btn-sm primary" data-role="game-primary" data-scope="game" data-key="game:' + escapeHtml(game.id) + '" data-action="download-all">' + addAllLabel() + '</button>'
+            : '';
+
+          card.innerHTML = thumbHtml +
+            '<div class="game-header"><div class="game-titlebox"><div class="game-title">' + escapeHtml(game.name) + '</div>' +
+              (game.series ? '<span class="series-badge">' + escapeHtml(game.series.title) + '</span>' : '') +
+            '</div>' +
+              '<div class="game-header-actions">' + gameBtn + '</div>' +
+            '</div>' +
+            '<div class="card-progress"><div class="fill"></div></div>' +
+            '<div class="game-maps' + (expanded ? ' expanded' : '') + '">' + mapsHtml + '</div>';
+
+          gamesGrid.appendChild(card);
+        }
+
+        emptyState.classList.toggle('hidden', hasVisible);
+        if (activeTab === 'downloaded') {
+          emptyMessage.textContent = searchInput.value.trim()
+            ? 'No downloaded maps match your search.'
+            : 'No maps downloaded yet — switch to All games to download one.';
+        } else {
+          emptyMessage.textContent = 'No games match your search.';
+        }
+      }
+
+      function updateMapRow(key, status, progress, st, gameActive, mediaState) {
+        const row = gamesGrid.querySelector('.map-item[data-map-key="' + key + '"]');
+        if (!row) return;
+
+        const active = ACTIVE.includes(status);
+        row.classList.toggle('active', active);
+
+        const fill = row.querySelector('.map-progress .fill');
+        if (fill) fill.style.width = Math.max(0, Math.min(100, progress)) + '%';
+
+        // The live line answers "how far along is this?" without a hover:
+        // percent plus the job's own stage text, same content the badge
+        // title carries. Empty + hidden when idle.
+        const live = row.querySelector('.map-live');
+        if (live) {
+          live.hidden = !active;
+          live.textContent = active
+            ? Math.round(progress) + '%' + (st?.stage ? ' · ' + st.stage : '')
+            : '';
+        }
+
+        const badge = row.querySelector('.status-badge');
+        const cfg = STATUS[status] || STATUS['not-added'];
+        if (badge) {
+          badge.className = 'status-badge ' + cfg.class;
+          badge.textContent = cfg.label;
+          badge.title = (active && st?.stage) ? st.stage : '';
+        }
+
+        // The last outcome goes stale the moment the map is being worked on;
+        // hide it until the post-job re-render lands a fresh record.
+        const vbadge = row.querySelector('[data-role="verify-badge"]');
+        if (vbadge) vbadge.hidden = active;
+
+        const primary = row.querySelector('[data-role="primary"]');
+        const secondary = row.querySelector('[data-role="secondary"]');
+        const verifyBtn = row.querySelector('[data-role="verify"]');
+        const view = row.querySelector('[data-role="view"]');
+        const mediaBtn = row.querySelector('[data-role="media"]');
+        if (!primary || !secondary) return;
+
+        // View is only meaningful once the overlay actually exists on disk;
+        // Verify is a ready-map action (BACKLOG 2c); the media button is the
+        // BACKLOG 9 lifecycle: 'Get images' when absent, 'Del images' when
+        // local -- same slot, the action follows the catalog's mediaState.
+        if (view) view.hidden = status !== 'ready';
+        if (verifyBtn) verifyBtn.hidden = status !== 'ready';
+        if (mediaBtn) {
+          const ms = mediaState ?? 'absent';
+          mediaBtn.hidden = status !== 'ready';
+          if (status === 'ready') {
+            mediaBtn.dataset.action = ms === 'local' ? 'removemedia' : 'media';
+            mediaBtn.textContent = ms === 'local' ? 'Del images' : 'Get images';
+            mediaBtn.title = ms === 'local'
+              ? 'Remove the pin images — reclaims the bulk of the map\'s disk; the map itself stays'
+              : 'Download this map\'s pin images (the click-to-view screenshots)';
+          }
+        }
+
+        if (active) {
+          primary.dataset.action = 'cancel';
+          primary.className = 'btn btn-sm danger';
+          primary.textContent = 'Cancel';
+          // A queued row has no locked operation yet, so its Cancel would only
+          // answer 409 (BACKLOG 2 known-low) — show it disabled instead.
+          primary.disabled = st?.stage === 'queued';
+          primary.title = st?.stage === 'queued' ? 'queued — waiting for its turn' : '';
+          secondary.hidden = true;
+          if (mediaBtn) mediaBtn.hidden = true;
+        } else if (status === 'ready') {
+          primary.dataset.action = 'readd';
+          primary.className = 'btn btn-sm';
+          primary.textContent = 'Re-download';
+          primary.disabled = false;
+          secondary.hidden = false;
+          secondary.disabled = false;
+          if (verifyBtn) verifyBtn.disabled = false;
+        } else {
+          primary.dataset.action = 'add';
+          primary.className = 'btn btn-sm primary';
+          primary.textContent = addLabel();
+          primary.disabled = false;
+          secondary.hidden = true;
+        }
+
+        // While that map's game job runs (download-all / verify-all), the
+        // queued rows are not actionable — the card's Cancel is the way out.
+        if (gameActive && !active) {
+          primary.disabled = true;
+          secondary.disabled = true;
+          if (verifyBtn) verifyBtn.disabled = true;
+          if (mediaBtn) mediaBtn.disabled = true;
+        }
+      }
+
+      function updateGameCard(gameId, progress, gameActive, allReady) {
+        const card = gamesGrid.querySelector('.game-card[data-game-id="' + gameId + '"]');
+        if (!card) return;
+
+        const fill = card.querySelector('.card-progress .fill');
+        if (fill) fill.style.width = Math.max(0, Math.min(100, progress)) + '%';
+
+        const btn = card.querySelector('[data-role="game-primary"]');
+        if (!btn) return;
+
+        if (gameActive) {
+          btn.dataset.action = 'cancel';
+          btn.className = 'btn btn-sm danger';
+          btn.textContent = 'Cancel';
+          btn.disabled = false;
+        } else {
+          btn.dataset.action = 'download-all';
+          btn.className = 'btn btn-sm primary';
+          btn.textContent = allReady ? 'All downloaded' : addAllLabel();
+          btn.disabled = allReady;
+        }
+      }
+
+      /** Apply live statuses to the already-rendered cards. Returns true if any job is active. */
+      function updateLive() {
+        if (!catalog) return false;
+        let anyActive = false;
+
+        for (const game of catalog.games) {
+          const gameKey = 'game:' + game.id;
+          const gst = statusByKey.get(gameKey);
+          const gameActive = Boolean(gst && ACTIVE.includes(gst.status));
+          if (gameActive) anyActive = true;
+
+          let sum = 0;
+          let allReady = true;
+
+          for (const map of game.maps) {
+            const key = game.id + '/' + map.slug;
+            const st = statusByKey.get(key);
+            const status = st?.status ?? map.status;
+            if (ACTIVE.includes(status)) anyActive = true;
+            if (status !== 'ready') allReady = false;
+            const progress = status === 'ready' ? 100 : (st?.progress ?? 0);
+            sum += progress;
+            updateMapRow(key, status, progress, st, gameActive, map.mediaState);
+          }
+
+          const cardProgress = game.maps.length ? Math.round(sum / game.maps.length) : 0;
+          updateGameCard(game.id, cardProgress, gameActive, allReady);
+        }
+
+        return anyActive;
+      }
+
+      function startPolling() {
+        pollIdle = 0;
+        if (pollTimer) return;
+        pollTimer = setInterval(pollStatus, 1000);
+      }
+
+      // Keys that were mid-job on the previous poll. A job ENDING is when the
+      // server's verify records change: a record is written at verify
+      // completion, and removed when a download or remove completes over the
+      // tree it described. The idle path below re-renders them too, but only
+      // once EVERY job is done — with a longer job still running (a
+      // download-all), a finished verify's badge would stay absent or stale
+      // for its whole duration. Reload the records at the active-to-idle
+      // transition instead, so the row badge lands live (BACKLOG 2c: on
+      // completion the map row shows the outcome).
+      let prevActiveKeys = new Set();
+
+      async function pollStatus() {
+        try {
+          const statuses = await (await fetch('/api/status')).json();
+          statusByKey = new Map(statuses.map(s => [s.key, s]));
+          const nowActive = new Set(statuses.filter(s => ACTIVE.includes(s.status)).map(s => s.key));
+          let jobsEnded = false;
+          for (const k of prevActiveKeys) if (!nowActive.has(k)) { jobsEnded = true; break; }
+          prevActiveKeys = nowActive;
+          if (jobsEnded && catalog) {
+            await loadVerifyRecords();
+            renderGames();
+          }
+          const active = updateLive();
+          if (active) {
+            pollIdle = 0;
+          } else if (++pollIdle >= 2) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            await loadCatalog();
+          }
+        } catch {}
+      }
+
+      const debounced = debounce(() => { if (catalog) renderGames(); updateLive(); }, 150);
+      searchInput.addEventListener('input', debounced);
+
+      function setTab(tab) {
+        if (tab === activeTab) return;
+        activeTab = tab;
+        localStorage.setItem('hubTab', tab);
+        syncTabUI();
+        if (catalog) renderGames();
+        updateLive();
+      }
+
+      function syncTabUI() {
+        tabAll.setAttribute('aria-pressed', String(activeTab === 'all'));
+        tabDownloaded.setAttribute('aria-pressed', String(activeTab === 'downloaded'));
+      }
+
+      tabAll.addEventListener('click', () => setTab('all'));
+      tabDownloaded.addEventListener('click', () => setTab('downloaded'));
+      syncTabUI();
+
+      // Action buttons (event delegation; buttons are re-labelled in place)
+      gamesGrid.addEventListener('click', async (e) => {
+        const mapToggle = e.target.closest('[data-role="map-toggle"]');
+        if (mapToggle) {
+          const list = mapToggle.closest('.game-maps');
+          const expanded = list.classList.toggle('expanded');
+          // The Set is what survives re-renders; the class is just the view.
+          const gameId = mapToggle.closest('.game-card').dataset.gameId;
+          if (expanded) expandedGames.add(gameId);
+          else expandedGames.delete(gameId);
+          const total = list.querySelectorAll('.map-item').length;
+          mapToggle.textContent = expanded ? 'Show less' : 'Show ' + (total - 3) + ' more';
+          return;
+        }
+        const btn = e.target.closest('button[data-role]');
+        if (!btn || btn.disabled) return;
+
+        const action = btn.dataset.action;
+        const key = btn.dataset.key;
+        const scope = btn.dataset.scope;
+
+        // Destructive actions confirm first, the way the archive move does:
+        // Remove deletes the whole downloaded map -- tiles, pin images, data
+        // -- with no undo, and Del images deletes the archive's bulk. One
+        // misclick otherwise costs a re-download of hours.
+        if (action === 'remove' || action === 'removemedia') {
+          const found = findMap(key);
+          if (action === 'remove') {
+            const size = found?.map.sizeBytes ? ' (' + formatBytes(found.map.sizeBytes) + ' on disk)' : '';
+            if (!confirm('Remove ' + key + ' — this deletes the whole downloaded map: tiles, pin images, data' + size + '. It cannot be undone.')) return;
+          } else {
+            const size = mediaBytesOf(key);
+            if (!confirm('Remove ' + key + '’s pin images' + (size ? ' (' + formatBytes(size) + ')' : '') + ' — reclaims most of the map’s disk. The map itself stays. Re-fetching costs a download.')) return;
+          }
+        }
+
+        let url;
+        if (scope === 'game') {
+          const game = key.slice('game:'.length);
+          url = action === 'cancel'
+            ? '/api/games/' + encodeURIComponent(game) + '/cancel'
+            : '/api/games/' + encodeURIComponent(game) + '/download-all';
+        } else {
+          url = '/api/maps/' + key + '/' + action;
+        }
+
+        openLogFor(key);
+        btn.disabled = true;
+
+        // The opt-in checkbox rides on add and download-all (BACKLOG 9); the
+        // per-map media actions carry no body.
+        const postBody = (action === 'add' || action === 'download-all')
+          ? JSON.stringify({ media: pinImagesOpt.checked })
+          : null;
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: postBody ? { 'Content-Type': 'application/json' } : undefined,
+            body: postBody,
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok && res.status !== 202) {
+            throw new Error(body.error === 'busy'
+              ? 'busy — ' + (body.current || 'another job') + ' is already running on ' + key
+              : (body.error || ('HTTP ' + res.status)));
+          }
+          if (body.started === false && body.reason) addLog(key, body.reason, 'info');
+          startPolling();
+          await pollStatus();
+        } catch (err) {
+          addLog(key, 'Error: ' + err.message, 'error');
+          btn.disabled = false;
+        }
+      });
+
+      // Log console: ONE open/closed state with three triggers -- the header
+      // Logs button, the chevron, and a header drag released by direction.
+      // The old model had three desynced mechanisms (.open here, a separate
+      // .collapsed on the chevron, and onDragEnd deriving visibility from
+      // geometry), so a drag + chevron could leave an open drawer with hidden
+      // content that no button would fix.
+      function setLogOpen(open) {
+        logVisible = open;
+        logConsole.classList.toggle('open', open);
+        logConsole.setAttribute('aria-hidden', String(!open));
+        logToggle.setAttribute('aria-expanded', String(open));
+        logChevron.setAttribute('aria-label', open ? 'Close log' : 'Open log');
+        localStorage.setItem('hubLogVisible', String(open));
+      }
+      function toggleLog() { setLogOpen(!logVisible); }
+
+      logToggle.addEventListener('click', toggleLog);
+      logChevron.addEventListener('click', toggleLog);
+      logClear.addEventListener('click', () => { logContent.innerHTML = '<div class="log-empty">Logs cleared.</div>'; });
+
+      logCopy.addEventListener('click', async () => {
+        const text = logContent.innerText;
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          // Clipboard API can be denied; the execCommand path still works on
+          // a user gesture.
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        logCopy.textContent = 'Copied ✓';
+        setTimeout(() => { logCopy.textContent = 'Copy'; }, 1200);
+      });
+
+      logHeader.addEventListener('mousedown', (e) => {
+        if (e.target.closest('button')) return;
+        dragStartY = e.clientY;
+        consoleStartY = logConsole.getBoundingClientRect().top;
+        logHeader.classList.add('dragging');
+        logConsole.classList.add('dragging');   // transition: none -- the panel tracks the pointer 1:1
+        document.addEventListener('mousemove', onDrag);
+        document.addEventListener('mouseup', onDragEnd);
+      });
+
+      function onDrag(e) {
+        const newY = consoleStartY + (e.clientY - dragStartY);
+        const maxY = window.innerHeight - 48;
+        const minY = window.innerHeight - logConsole.offsetHeight;
+        logConsole.style.transform = 'translateY(' + Math.max(minY, Math.min(maxY, newY)) + 'px)';
+      }
+
+      function onDragEnd(e) {
+        logHeader.classList.remove('dragging');
+        logConsole.classList.remove('dragging');
+        document.removeEventListener('mousemove', onDrag);
+        document.removeEventListener('mouseup', onDragEnd);
+        logConsole.style.transform = '';
+        // Intent, not geometry: released above the start = open, below =
+        // close, a click-sized move keeps the current state.
+        const delta = e.clientY - dragStartY;
+        if (delta < -30) setLogOpen(true);
+        else if (delta > 30) setLogOpen(false);
+      }
+
+      function openLogFor(key) {
+        if (!logVisible) toggleLog();
+        connectSSE(key);
+      }
+
+      // ONE live console, many streams: each watched key keeps its own
+      // EventSource and its lines arrive with a dim key prefix. Switching
+      // attention to another map must NOT wipe the previous map's history --
+      // with parallel downloads (concurrency 2) the old single-stream model
+      // erased map A's log the moment map B's button was clicked, and there
+      // was no way back. Streams are bounded LRU: the oldest closes at 6.
+      const streams = new Map();   // key -> EventSource
+      const STREAM_MAX = 6;
+
+      function connectSSE(key) {
+        if (streams.has(key)) return;   // already streaming this key
+        const es = new EventSource('/api/logs/' + encodeURIComponent(key));
+        streams.set(key, es);
+        let lost = false;
+        es.onmessage = (e) => {
+          if (lost) {
+            lost = false;
+            addLog(key, '— stream reconnected', 'debug');
+          }
+          try { addLog(key, JSON.parse(e.data).line, 'info'); } catch {}
+        };
+        es.onerror = () => {
+          // EventSource retries on its own; close() here (the old behavior)
+          // made a hub restart permanently silent for every open stream.
+          // Announce the gap once; the resumed stream says so on return.
+          if (!lost) {
+            lost = true;
+            addLog(key, '— stream lost, waiting to reconnect…', 'debug');
+          }
+        };
+        while (streams.size > STREAM_MAX) {
+          const oldest = streams.keys().next().value;
+          streams.get(oldest).close();
+          streams.delete(oldest);
+        }
+      }
+
+      function addLog(key, line, level) {
+        const empty = logContent.querySelector('.log-empty');
+        if (empty) empty.remove();
+        // Match the server's own 2000-line replay cap (serve.mjs): an
+        // hours-long stream must not grow the DOM unbounded, and every
+        // append pays scrollTop layout over every child kept.
+        while (logContent.children.length >= 2000) logContent.firstChild.remove();
+        const div = document.createElement('div');
+        div.className = 'log-line' + (level ? ' ' + level : '');
+        if (key) {
+          const tag = document.createElement('span');
+          tag.className = 'log-key';
+          tag.textContent = key;
+          div.appendChild(tag);
+        }
+        div.appendChild(document.createTextNode(line));
+        logContent.appendChild(div);
+        logContent.scrollTop = logContent.scrollHeight;
+      }
+
+      // Quick-settings drawer: gear opens; backdrop, Escape and Close all
+      // dismiss. The heavy machinery (catalog jobs, covers, verify, archive,
+      // diagnostics list) lives on settings.html — this drawer refreshes the
+      // proxy status line from GET /api/settings on open, the way the old
+      // maintenance drawer refreshed its full proxy section (BACKLOG 2d).
+      function setDrawer(open) {
+        drawer.classList.toggle('open', open);
+        drawerBackdrop.classList.toggle('open', open);
+        drawer.setAttribute('aria-hidden', String(!open));
+        drawerToggle.setAttribute('aria-expanded', String(open));
+        if (open) {
+          loadProxyStatus();
+          drawerClose.focus();   // keyboard users land inside the dialog, not behind it
+        } else {
+          drawerToggle.focus();  // and return to the gear that opened it
+        }
+      }
+
+      drawerToggle.addEventListener('click', () => setDrawer(!drawer.classList.contains('open')));
+      drawerClose.addEventListener('click', () => setDrawer(false));
+      drawerBackdrop.addEventListener('click', () => setDrawer(false));
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && drawer.classList.contains('open')) setDrawer(false);
+      });
+
+      // The drawer's proxy STATUS (read-only): the value itself is edited on
+      // settings.html#proxy, where the save-with-validation flow lives.
+      async function loadProxyStatus() {
+        try {
+          const body = await (await fetch('/api/settings')).json();
+          proxyState.textContent = body.proxy
+            ? 'In use for new downloads: ' + body.proxy
+            : 'No proxy set — downloads connect directly.';
+        } catch {
+          proxyState.textContent = 'Could not read the current setting.';
+        }
+      }
+
+      // Quick-settings drawer (BACKLOG 11): parallel downloads and the
+      // error-log toggle live here; the archive location and its move flow,
+      // and the diagnostics list, moved to settings.html.
+      const concurrencyInput = document.getElementById('concurrencyInput');
+      const concurrencyState = document.getElementById('concurrencyState');
+      const errorLogToggle = document.getElementById('errorLogToggle');
+
+      async function loadSettings() {
+        try {
+          const body = await (await fetch('/api/settings')).json();
+          concurrencyInput.value = body.downloadConcurrency ?? 1;
+          concurrencyState.textContent = body.downloadConcurrency > 1
+            ? body.downloadConcurrency + ' maps download in parallel (re-read at the next spawn).'
+            : '1 = one map at a time (default). 2 doubles the load on mapgenie’s CDN.';
+          errorLogToggle.checked = body.errorLog !== false;
+        } catch {
+          concurrencyState.textContent = 'Could not read the settings.';
+        }
+      }
+
+      // Auto-save on change (the dedicated Save button was a trap: a Download
+      // all clicked before Save silently ran sequential).
+      concurrencyInput.addEventListener('change', async () => {
+        const n = Math.max(1, Math.min(2, Math.floor(Number(concurrencyInput.value) || 1)));
+        concurrencyInput.value = n;
+        try {
+          const res = await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ downloadConcurrency: n }),
+          });
+          const body = await res.json().catch(() => ({}));
+          concurrencyState.textContent = res.ok
+            ? 'Saved — applies from the next spawned download.'
+            : 'Not saved — ' + (body.error || ('HTTP ' + res.status));
+        } catch (err) {
+          concurrencyState.textContent = 'Not saved — ' + err.message;
+        }
+      });
+
+      errorLogToggle.addEventListener('change', async () => {
+        try {
+          await fetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ errorLog: errorLogToggle.checked }),
+          });
+        } catch { /* the toggle re-reads its state on the next drawer open */ }
+      });
+
+      // Init
+      logVisible = localStorage.getItem('hubLogVisible') === 'true';
+      logConsole.classList.toggle('open', logVisible);
+      logToggle.setAttribute('aria-expanded', String(logVisible));
+      // The quick controls' saved values load once at page load (the old
+      // drawer loaded them on open; the trim to a slim drawer dropped that
+      // call and the toggle silently showed HTML defaults — caught in-drive
+      // 2026-11-22). Concurrency is edited nowhere else, so init-load is the
+      // one honest source.
+      loadSettings();
+      // Skeleton cards first: an empty grid reads as a hang, even when the
+      // data source is local (user request — loading states for every fetch).
+      gamesGrid.innerHTML = Array.from({ length: 6 }, () =>
+        '<div class="game-card skeleton-card"><div class="sk sk-thumb"></div><div class="sk sk-line"></div><div class="sk sk-line w60"></div><div class="sk sk-line"></div><div class="sk sk-line w60"></div></div>').join('');
+      loadCatalog().then(async () => {
+        // A reload mid-download must still show live progress and Cancel.
+        try {
+          const statuses = await (await fetch('/api/status')).json();
+          statusByKey = new Map(statuses.map(s => [s.key, s]));
+          if (updateLive()) startPolling();
+        } catch {}
+      });
+    })();
+  </script>
+</body>
+</html>

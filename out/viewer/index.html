@@ -1,0 +1,1228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Hallownest — Offline Map</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0a0c; }
+  body { font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #d8d8dc; }
+
+  #map { position: absolute; inset: 0; cursor: grab; touch-action: none; display: block; }
+  #map.dragging { cursor: grabbing; }
+
+  #ui { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 8px; z-index: 10; }
+  #hubPanel a { display: block; text-align: center; text-decoration: none; color: #d8d8dc; transition: border-color 150ms, color 150ms; }
+  #hubPanel a:hover { border-color: #7aa2f7; color: #7aa2f7; }
+  .panel { background: rgba(18,18,22,.88); border: 1px solid #2c2c34; border-radius: 8px; padding: 8px 10px; backdrop-filter: blur(6px); }
+  #hubPanel a { display: block; text-align: center; text-decoration: none; transition: border-color 150ms, color 150ms; }
+  #hubPanel a:hover { border-color: #7aa2f7; color: #7aa2f7; }
+
+  #mapSwitcherPanel { display: flex; align-items: center; gap: 8px; }
+  #mapSwitcherPanel label { font-size: 12px; color: #8a8a94; }
+  #mapSelect {
+    background: #17171d; color: #d8d8dc; border: 1px solid #34343e;
+    border-radius: 6px; padding: 4px 8px; font: inherit; min-width: 200px;
+  }
+  #mapSelect:focus { outline: none; border-color: #7aa2f7; }
+
+  label { display: flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+  input[type=checkbox] { accent-color: #7aa2f7; width: 15px; height: 15px; cursor: pointer; }
+
+  #zoom { display: flex; gap: 6px; align-items: center; }
+  button {
+    background: #23232b; color: #d8d8dc; border: 1px solid #34343e;
+    border-radius: 6px; padding: 5px 11px; cursor: pointer; font: inherit;
+  }
+  button:hover { background: #2e2e38; }
+  #zlabel { min-width: 62px; text-align: center; color: #9a9aa4; font-variant-numeric: tabular-nums; }
+
+  #hint { position: absolute; bottom: 12px; left: 12px; color: #6e6e78; font-size: 12px; z-index: 10; }
+  #stat { position: absolute; top: 12px; right: 12px; z-index: 10; color: #8a8a94;
+          background: rgba(18,18,22,.88); border: 1px solid #2c2c34; border-radius: 8px; padding: 6px 10px;
+          font-variant-numeric: tabular-nums; }
+  .err { color: #f7768e; }
+
+  .legend { max-height: 40vh; overflow-y: auto; }
+  .legendTitle { color: #8a8a94; margin-bottom: 5px; font-size: 11px;
+                 text-transform: uppercase; letter-spacing: .08em; }
+  #legendList { list-style: none; margin: 0; padding: 0; }
+  #legendList li { padding: 1px 0; color: #c2c2ca; white-space: nowrap;
+                   display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #legendList li:hover { color: #fff; }
+  #legendList li.hidden { opacity: .38; }
+  #legendList li.hidden .legend-name { text-decoration: line-through; }
+  .legend-name { overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .legend-eye { appearance: none; background: none; border: none; padding: 0 2px;
+                color: #8a8a94; font: inherit; font-size: 10px; cursor: pointer; flex-shrink: 0; }
+  .legend-eye:hover { color: #fff; }
+
+  #panel { position: absolute; right: 12px; bottom: 12px; z-index: 20; max-width: 330px;
+           max-height: 45vh; overflow-y: auto; }
+  #panel.hidden { display: none; }
+  #panelTitle { font-weight: 600; margin-bottom: 5px; color: #fff; }
+  #panelBody { color: #b6b6c0; white-space: pre-wrap; margin-bottom: 8px; }
+  #panelBody img { max-width: 100%; border-radius: 6px; margin-top: 6px; }
+  #panelBody .img-missing { margin-top: 6px; padding: 10px 12px; border: 1px dashed #4a4a56; border-radius: 6px; color: #8a8a96; font-size: 0.8rem; }
+  .lightbox { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88); display: flex; align-items: center; justify-content: center; z-index: 70; cursor: zoom-out; }
+  .lightbox img { max-width: 96vw; max-height: 96vh; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6); }
+
+  /* Search + category sidebar (Phase 3b). z-index: the .panel backdrop-filter
+     creates a stacking context, so #searchResults' own z-index cannot escape
+     the panel — without this, #catPanel (later sibling) paints over the
+     dropdown and the results are invisible/unclickable. */
+  #searchPanel { position: relative; z-index: 40; padding: 6px 8px; }
+  #searchInput { width: 100%; background: #17171d; border: 1px solid #34343e;
+                 border-radius: 6px; color: #d8d8dc; padding: 5px 8px; font: inherit; }
+  #searchResults { position: absolute; top: 100%; left: 0; right: 0; margin-top: 4px;
+                   background: rgba(18,18,22,.97); border: 1px solid #2c2c34;
+                   border-radius: 6px; max-height: 46vh; overflow-y: auto;
+                   display: none; z-index: 30; }
+  #searchResults .hit { padding: 5px 8px; cursor: pointer; white-space: nowrap;
+                        overflow: hidden; text-overflow: ellipsis; color: #c2c2ca;
+                        display: flex; justify-content: space-between; gap: 8px; }
+  #searchResults .hit .hit-title { overflow: hidden; text-overflow: ellipsis; }
+  #searchResults .hit .hit-ctx { color: #8a8a94; font-size: 11px; flex-shrink: 0; }
+  #searchResults .hit:hover, #searchResults .hit.active { background: #2e2e38; color: #fff; }
+  #searchResults .nores { padding: 5px 8px; color: #6e6e78; }
+  #catPanel { max-height: 40vh; overflow-y: auto; }
+  #catBtns { display: flex; gap: 6px; margin-bottom: 6px; }
+  .catGroup { color: #8a8a94; margin: 6px 0 2px; font-size: 11px;
+              text-transform: uppercase; letter-spacing: .08em; }
+  .catRow { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: #c2c2ca; }
+  .catRow.off { opacity: .38; }
+  .catRow .catName { flex: 1; cursor: pointer; overflow: hidden;
+                     text-overflow: ellipsis; white-space: nowrap; }
+  .catRow .catName:hover { color: #fff; }
+  .catRow .catCount { color: #6e6e78; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+
+<div id="ui">
+  <div class="panel" id="mapSwitcherPanel">
+    <label for="mapSelect">Map:</label>
+    <select id="mapSelect"></select>
+  </div>
+  <div class="panel" id="hubPanel">
+    <a href="hub.html" class="btn" title="Open Map Hub">← Hub</a>
+  </div>
+  <div class="panel">
+    <div id="zoom">
+      <button id="zout" title="Zoom out">&minus;</button>
+      <span id="zlabel">z–</span>
+      <button id="zin" title="Zoom in">+</button>
+      <button id="fit" title="Fit map to window">Fit</button>
+    </div>
+  </div>
+  <div class="panel">
+    <div id="layerList"><!-- one toggle per payload layer, built when the overlay loads --></div>
+    <label><input type="checkbox" id="lyrLegend" checked> Region legend</label>
+    <label><input type="checkbox" id="lyrPins" checked> Pins</label>
+  </div>
+  <div class="panel" id="searchPanel">
+    <input id="searchInput" type="search" placeholder="Search pins…" autocomplete="off">
+    <div id="searchResults"></div>
+  </div>
+  <div class="panel" id="catPanel">
+    <div class="legendTitle">Categories</div>
+    <div id="catBtns">
+      <button id="catShowAll">Show all</button>
+      <button id="catHideAll">Hide all</button>
+    </div>
+    <div id="catList"><!-- one row per payload category, built in applyOverlay() --></div>
+  </div>
+  <div class="panel legend" id="legendPanel">
+    <div class="legendTitle">Regions</div>
+    <ul id="legendList"></ul>
+  </div>
+</div>
+
+<div id="panel" class="panel hidden">
+  <div id="panelTitle"></div>
+  <div id="panelBody"></div>
+  <button id="panelClose">close</button>
+</div>
+
+<div id="stat"><span id="statTiles">loading…</span></div>
+  <div id="hud" style="position:absolute;bottom:12px;right:12px;z-index:10;background:rgba(18,18,22,.88);border:1px solid #2c2c34;border-radius:8px;padding:6px 10px;color:#8a8a94;font:12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;">…</div>
+<div id="hint">drag to pan &middot; scroll / pinch to zoom &middot; double-click to zoom in</div>
+
+<script>
+// Standalone slippy-map renderer over local tiles.
+//
+// No MapLibre and no network: tiles come from the mirrored pyramid and are drawn
+// to a 2D canvas, which works from file:// where WebGL and module fetches are
+// unreliable. Pan/zoom is the same transform MapLibre uses (scale * 2^z).
+(async function () {
+  'use strict';
+
+  // Exposed for automated checks: lets a test set zoom/centre directly instead
+  // of clicking buttons that snap back to a default.
+  window.__viewer = {
+    setView(x, y, z) { cx = x; cy = y; zoom = z; scheduleDraw(); },
+    getView() { return { cx, cy, zoom }; },
+    stats() { return { requested, settled, absent: dead.size, cached: cache.size }; },
+  };
+
+  // Per-map constants -- NONE are hardcoded here any more. Every value below is
+  // filled in by applyOverlay() from the payload build-viewer-data.mjs measures
+  // per map (window.__OVERLAY__ set by overlay.js, or a fetched overlay.json),
+  // so the viewer cannot drift from the build. `ready` gates every code path
+  // that reads them (initView, scheduleDraw, draw).
+  let BASE = '';              // tile pyramid root, relative to this page
+  let Z_MIN = 0, Z_MAX = 0, TILE = 0;
+  // UI zoom may exceed the SERVED top (Z_MAX) up to the page-declared top --
+  // the maxNativeZoom pattern: tile LOD clamps at Z_MAX, tiles upscale.
+  let Z_UI_MAX = 0;
+  let RECT = null;            // z-max coverage extent {minX,maxX,minY,maxY}
+  let Z_USABLE = 0;           // lowest zoom whose content fills the viewport
+  let LAYERS = [];            // [{ key, el }] built from payload.layers
+  let ready = false;          // true once the payload has been applied
+
+  // Which per-map payload to load: out/viewer/maps/<game>/<map>/overlay.{js,json}.
+  // The default mirrors lib/maps.mjs DEFAULT_MAP; ?map=<game>/<map> overrides it
+  // (Phase 4 hash routing will supersede the query parameter).
+  const DEFAULT_MAP = 'hollow-knight/hallownest';
+
+  // Legend + pin data, pre-converted to z-max tile units at build time.
+  let OVERLAY = { legend: [], points: [] };
+  const hiddenRegions = new Set();
+
+  // Category sidebar + marker sprite state (Phase 3b). CATS maps category id
+  // -> payload category ({title, icon}) so the pin loop finds a sprite frame
+  // without rescanning groups; the sidebar and search both consult hiddenCats.
+  const hiddenCats = new Set();     // category ids the user has unchecked
+  const CATS = new Map();           // catId -> { title, icon, ... }
+  let SPRITE = null;                // markers.png Image; null until (if) loaded
+  const SPRITE_MAP = new Map();     // icon name -> { x, y, w, h } in the sheet
+  // catId -> sprite frame (or null = draw a dot), flattened once per map and
+  // once more when the sheet lands. The pin loop runs ~1000x per frame; doing
+  // CATS.get().icon -> SPRITE_MAP.get() per pin per frame showed up in profiles
+  // as the single biggest alloc/lookup cost after tile loading.
+  const FRAMES = new Map();
+  function rebuildFrames() {
+    FRAMES.clear();
+    for (const [id, c] of CATS) FRAMES.set(id, c.icon ? (SPRITE_MAP.get(c.icon) || null) : null);
+  }
+  const catVisible = (id) => !hiddenCats.has(id);
+
+  const cv = document.getElementById('map');
+  const ctx = cv.getContext('2d');
+  const stat = document.getElementById('stat');
+  const statTiles = document.getElementById('statTiles');   // the draw loop owns ONLY this span
+  const zlabel = document.getElementById('zlabel');
+  // Cached once: drawOverlay reads these every frame, and getElementById per
+  // frame is measurable when the loop also draws ~1000 pins.
+  const elLegend = document.getElementById('lyrLegend');
+  const elPins = document.getElementById('lyrPins');
+  // Toggle state persists (localStorage): unchecking the legend once keeps
+  // the map clean at every zoom across reloads until it is deliberately
+  // re-enabled. try/catch throughout -- file:// origins may refuse storage,
+  // in which case the checked defaults simply come back each load.
+  const UI_PREFS_KEY = 'mapgenie-viewer-toggles';
+  try {
+    const savedPrefs = JSON.parse(localStorage.getItem(UI_PREFS_KEY) || 'null');
+    if (savedPrefs) {
+      if (typeof savedPrefs.legend === 'boolean') elLegend.checked = savedPrefs.legend;
+      if (typeof savedPrefs.pins === 'boolean') elPins.checked = savedPrefs.pins;
+    }
+  } catch (e) {}
+  const saveUiPrefs = () => {
+    try {
+      localStorage.setItem(UI_PREFS_KEY, JSON.stringify({ legend: elLegend.checked, pins: elPins.checked }));
+    } catch (e) {}
+  };
+  // The draw loop only READS these checkboxes -- without a handler a toggle
+  // took effect only when the next pan or zoom happened to schedule a frame.
+  elLegend.onchange = elPins.onchange = () => { saveUiPrefs(); scheduleDraw(); };
+  let lastStat = '';    // last HTML written to statTiles; skips identical rewrites
+
+  // View state: centre is in fractional tile units at Z_MAX (our canonical CRS).
+  // Zeroed until applyOverlay() -> initView() computes them from RECT; nothing
+  // reads them before `ready` (the guards in initView/scheduleDraw/draw enforce
+  // that), so no view is ever computed from missing constants.
+  let cx = 0, cy = 0;
+  let dpr = 1, W = 0, H = 0;
+  // Set in initView() once the overlay AND W/H are known -- fitZoom() reads them.
+  let zoom = 0;
+
+  const cache = new Map();          // url -> HTMLImageElement | null (in flight or dead)
+  const dead = new Set();           // urls that 404'd -- the per-view "absent" count
+                                    // comes from this set, not a lifetime counter, so
+                                    // the status line reflects the CURRENT view only.
+  let requested = 0;                // in-flight or finished requests
+  let settled = 0;                  // requests that have resolved either way
+  let frame = null;
+
+  // Per the site's own URL template: most maps key {z}/{y}/{x}, some
+  // (caribbean-sea) key {z}/{x}/{y}. The payload carries which (applyOverlay).
+  let AXIS = 'yx';
+  const key = (set, z, x, y) => `${BASE}${set}/${z}/${AXIS === 'xy' ? `${x}/${y}` : `${y}/${x}`}.jpg`;
+
+  function getTile(set, z, x, y) {
+    const k = key(set, z, x, y);
+    if (cache.has(k)) return cache.get(k);
+    const img = new Image();
+    // A tile that does not exist surfaces as an error event; we treat it as
+    // "no tile here" and cache that so we do not re-request it forever.
+    img.onload = () => { cache.set(k, img); settled++; scheduleDraw(); };
+    img.onerror = () => { dead.add(k); cache.set(k, null); settled++; scheduleDraw(); };
+    requested++;
+    img.src = k;
+    cache.set(k, null); // reserve the slot while in flight
+    return null;
+  }
+
+  // LEGACY void probe -- only reached for payloads predating layers[].real
+  // (build-time classification, see build-viewer-data.mjs). Classifies by
+  // CONTENT LENGTH via a synchronous XHR HEAD: sync XHR is deprecated but
+  // permitted, works identically under file:// and http://.
+  //
+  // IIFE-scoped ON PURPOSE: this cache used to live inside draw(), so it was
+  // recreated every frame and re-HEADed every upper-layer tile on EVERY frame
+  // -- 6-18 blocking requests per frame with both layers on, which is what
+  // made Hollow Knight pan/zoom laggy before the build-time fix.
+  //
+  // PROTOCOL CONSTRAINT: detection must NOT use getImageData(). An earlier
+  // version drew each tile into a scratch canvas and read a pixel; that works
+  // over HTTP but THROWS SecurityError under file://, where Chrome taints the
+  // canvas for sibling files. The exception propagated out of draw() and
+  // killed the rAF chain, so file:// rendered NOTHING -- silently.
+  const VOID_BYTES = 2401;
+  const voidCache = new Map();   // tile url -> true (void) | false (imagery)
+  function isVoidTile(img) {
+    let v = voidCache.get(img.src);
+    if (v !== undefined) return v;
+    try {
+      const req = new XMLHttpRequest();
+      req.open('HEAD', img.src, false);   // sync; never throws on file://
+      req.send();
+      const len = req.getResponseHeader('content-length');
+      // Paint unless we positively know it is void: skipping real imagery is
+      // worse than painting one redundant void tile.
+      v = len !== null && Number(len) === VOID_BYTES;
+    } catch (e) {
+      v = false;   // never let detection break rendering
+    }
+    voidCache.set(img.src, v);
+    return v;
+  }
+
+  // ---- legend + pins ----------------------------------------------------
+
+  function drawOverlay(zoom, scale) {
+    // HOT PATH: this runs for every legend vertex and every pin on every
+    // frame. The projection is inlined (one Math.pow per CALL, not per point,
+    // and no per-point array allocation); the former overlayXY() cold-path
+    // helper lost its last caller when the legend's centre/near check became
+    // a plain centre click (V3 eye-toggle rework).
+    const s = TILE * Math.pow(2, zoom - Z_MAX);
+    const hw = W / 2, hh = H / 2;
+
+    // Region outlines (the legend).
+    if (elLegend.checked) {
+      ctx.save();
+      // Borders guide the zoomed-out overview and fade as you enter a
+      // region: full weight at z10, a near-invisible floor by z13. The
+      // tinted fill and the label carry the legend there — the old stroke
+      // grew to lineWidth scale/90 (≈5.7px) at rgba .85, three-to-six
+      // pixels of near-opaque blue across every pin at hunting zoom.
+      const fade = Math.max(0, Math.min(1, (zoom - 10) / 3));
+      const regionAlpha = 0.55 - (0.55 - 0.06) * fade;
+      // The tinted fill fades on the same curve and reaches zero at z13:
+      // the shapes are overview furniture, and at hunting zoom even 7%
+      // blue washes over the map art the user is trying to read.
+      const regionFillAlpha = 0.07 * (1 - fade);
+      const regionFill = `rgba(122,162,247,${regionFillAlpha.toFixed(4)})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = `rgba(122,162,247,${regionAlpha.toFixed(3)})`;
+      ctx.fillStyle = regionFill;
+      for (const r of OVERLAY.legend) {
+        if (hiddenRegions.has(r.id)) continue;
+        // Re-assert every iteration: the label pass below overwrites fillStyle,
+        // and without this the next region gets filled with the label colour.
+        ctx.fillStyle = regionFill;
+        ctx.beginPath();
+        for (const ring of r.rings) {
+          for (let i = 0; i < ring.length; i++) {
+            const pt = ring[i];
+            const px = (pt.x - cx) * s + hw;
+            const py = (pt.y - cy) * s + hh;
+            i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+          }
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        // Label at the centroid once there is room for it.
+        if (scale > 42) {
+          const lx = (r.center.x - cx) * s + hw;
+          const ly = (r.center.y - cy) * s + hh;
+          ctx.fillStyle = 'rgba(180,200,255,.95)';
+          ctx.font = `${Math.max(10, Math.min(15, scale / 26))}px system-ui, sans-serif`;
+          // (fillStyle is restored at the top of the next iteration below)
+          ctx.textAlign = 'center';
+          ctx.fillText(r.title, lx, ly);
+        }
+      }
+      ctx.restore();
+    }
+
+    // Pins. Category checkboxes (sidebar) hide their pins here; the sprite
+        // frame comes from FRAMES (catId -> frame, built once per map/sheet),
+        // with the dot as the fallback when the sheet or that icon is missing.
+        if (elPins.checked && scale > 26) {
+          ctx.save();
+          // Radius floor is 2.5px, not 1.5px: at z12 ~500 pins share the viewport
+          // and a sub-pixel dot disappears into the tan/khaki map fill. The dark
+          // outline is what actually buys contrast -- the fill alone is too close
+          // to the map's own palette to read.
+          const rad = Math.max(2.5, Math.min(5, scale / 42));
+          ctx.lineWidth = Math.max(1, rad * 0.45);
+          ctx.strokeStyle = 'rgba(18,14,8,.92)';
+          ctx.fillStyle = 'rgba(255,214,120,.98)';
+          for (const p of OVERLAY.points) {
+            if (hiddenCats.has(p.cat)) continue;
+            const px = (p.x - cx) * s + hw;
+            const py = (p.y - cy) * s + hh;
+            // Margin widened for sprite pins (33x44 for Hallownest).
+            if (px < -40 || py < -50 || px > W + 40 || py > H + 50) continue;
+            const frame = SPRITE && FRAMES.get(p.cat);
+            if (frame) {
+              // Bottom-centre anchor: the sprite's tip is the pin's true
+              // position, the way MapGenie places its 33x44 markers.
+              ctx.drawImage(SPRITE, frame.x, frame.y, frame.w, frame.h,
+                            px - frame.w / 2, py - frame.h, frame.w, frame.h);
+            } else {
+              ctx.beginPath();
+              ctx.arc(px, py, rad, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+  }
+
+  // ---- category sidebar + marker sprite + search (Phase 3b) ----------------
+
+  // Load markers.png (an <img>, so it works under file://) and its icon->frame
+  // map from markers.json. fetch() of the JSON is blocked from file:// exactly
+  // like overlay.json, so fall back to a synchronous XHR GET -- the same
+  // file://-safe trick isVoidTile() uses for HEAD. Either failing only costs
+  // icons: the pin loop falls back to dots.
+  function loadMarkers(m) {
+    if (!m || !m.png) return;
+    const img = new Image();
+    img.onload = () => { SPRITE = img; scheduleDraw(); };
+    img.src = m.png;
+    const ingest = (map) => {
+      for (const [name, f] of Object.entries(map)) {
+        if (f && typeof f.x === 'number' && typeof f.y === 'number') {
+          SPRITE_MAP.set(name, { x: f.x, y: f.y, w: f.width, h: f.height });
+        }
+      }
+      rebuildFrames();   // frames resolve only now that the sheet map exists
+      scheduleDraw();
+    };
+    fetch(m.json)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+      .then(ingest)
+      .catch(() => {
+        try {
+          const xhr = new XMLHttpRequest();
+          xhr.open('GET', m.json, false);   // sync; permitted under file://
+          xhr.send();
+          if (xhr.responseText) ingest(JSON.parse(xhr.responseText));
+        } catch (_) { /* no frame map: every pin draws as a dot */ }
+      });
+  }
+
+  // Category sidebar: one checkbox (with pin count) per payload category under
+  // its group header. Checkbox = visibility; clicking the NAME centres the map
+  // on that category's pins.
+  function buildCategorySidebar() {
+    const box = document.getElementById('catList');
+    box.innerHTML = '';
+    CATS.clear();
+    const counts = new Map();
+    for (const p of OVERLAY.points) counts.set(p.cat, (counts.get(p.cat) || 0) + 1);
+    for (const g of (OVERLAY.groups || [])) {
+      const h = document.createElement('div');
+      h.className = 'catGroup';
+      h.textContent = g.title;
+      box.appendChild(h);
+      for (const c of (g.categories || [])) {
+        CATS.set(c.id, c);
+        const row = document.createElement('div');
+        row.className = 'catRow';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.id = 'cat' + c.id;
+        input.checked = !hiddenCats.has(c.id);
+        input.onchange = () => {
+          if (input.checked) hiddenCats.delete(c.id);
+          else hiddenCats.add(c.id);
+          row.classList.toggle('off', !input.checked);
+          scheduleDraw();
+        };
+        const name = document.createElement('span');
+        name.className = 'catName';
+        name.textContent = c.title;
+        name.title = 'click to centre map on this category';
+        name.onclick = () => centreOnCategory(c.id);
+        const n = document.createElement('span');
+        n.className = 'catCount';
+        n.textContent = counts.get(c.id) || 0;
+        row.append(input, name, n);
+        row.classList.toggle('off', hiddenCats.has(c.id));
+        box.appendChild(row);
+      }
+    }
+  }
+
+  // Show/hide every category at once; flips the checkboxes to match.
+  function setAllCats(show) {
+    hiddenCats.clear();
+    document.querySelectorAll('#catList .catRow').forEach((row) => {
+      const input = row.querySelector('input');
+      input.checked = show;
+      row.classList.toggle('off', !show);
+      if (!show) hiddenCats.add(Number(input.id.slice(3)));
+    });
+    scheduleDraw();
+  }
+
+  // Fit a category's pins into the viewport: bbox centre + the zoom that makes
+  // the bbox occupy ~80% of the smaller axis, clamped to [fitZoom(), Z_MAX].
+  function centreOnCategory(catId) {
+    if (!ready) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, n = 0;
+    for (const p of OVERLAY.points) {
+      if (p.cat !== catId) continue;
+      n++;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    if (!n) return;
+    cx = (minX + maxX) / 2;
+    cy = (minY + maxY) / 2;
+    // 32 z14-units floor: a single pin must not zoom all the way to Z_MAX,
+    // and a zero span would make log2(Infinity).
+    const spanX = Math.max(maxX - minX, 32);
+    const spanY = Math.max(maxY - minY, 32);
+    const zFit = Z_MAX + Math.log2(Math.min(W * 0.8 / (spanX * TILE),
+                                            H * 0.8 / (spanY * TILE)));
+    zoom = Math.max(fitZoom(), Math.min(Z_MAX, zFit));
+    scheduleDraw();
+  }
+
+  // ---- search --------------------------------------------------------------
+  // Substring match over title + description, restricted to visible categories
+  // (same rule the pin loop applies), capped so the dropdown stays usable.
+  // Each hit carries its category as context — many pins across categories
+  // share a title, and a bare list of identical names was a guessing game.
+  // Keyboard: ↑/↓ move the highlight, Enter opens the highlighted (or first)
+  // hit, Escape closes — before this, hits were click-only.
+  const searchInput = document.getElementById('searchInput');
+  const searchResults = document.getElementById('searchResults');
+  let searchHits = [];
+  let searchIdx = -1;
+
+  function chooseHit(i) {
+    const p = searchHits[i];
+    if (!p) return;
+    cx = p.x; cy = p.y;
+    zoom = Math.max(zoom, Z_MAX - 2);
+    scheduleDraw();
+    showPin(p);
+    searchResults.style.display = 'none';
+  }
+
+  function highlightHit() {
+    [...searchResults.children].forEach((el, i) => el.classList.toggle('active', i === searchIdx));
+    const el = searchResults.children[searchIdx];
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+
+  function runSearch() {
+    const q = searchInput.value.trim().toLowerCase();
+    searchResults.innerHTML = '';
+    searchHits = [];
+    searchIdx = -1;
+    if (!ready || q.length < 2) { searchResults.style.display = 'none'; return; }
+    for (const p of OVERLAY.points) {
+      if (!catVisible(p.cat)) continue;
+      const hay = (p.title || '') + '\n' + (p.desc || '');
+      if (hay.toLowerCase().includes(q)) searchHits.push(p);
+      if (searchHits.length >= 40) break;
+    }
+    if (!searchHits.length) {
+      const none = document.createElement('div');
+      none.className = 'nores';
+      none.textContent = 'no matches';
+      searchResults.appendChild(none);
+    } else {
+      searchHits.forEach((p, i) => {
+        const row = document.createElement('div');
+        row.className = 'hit';
+        const t = document.createElement('span');
+        t.className = 'hit-title';
+        t.textContent = p.title || 'Untitled';
+        row.appendChild(t);
+        const cat = CATS.get(p.cat);
+        if (cat) {
+          const c = document.createElement('span');
+          c.className = 'hit-ctx';
+          c.textContent = cat.title;
+          row.appendChild(c);
+        }
+        row.onclick = () => chooseHit(i);
+        searchResults.appendChild(row);
+      });
+    }
+    searchResults.style.display = 'block';
+  }
+
+  // Build the legend sidebar. Two affordances per row, not one overloaded
+  // click: the NAME centres the map on the region, and the hide/show toggle
+  // culls its outline. The old behavior — first click centres, second click
+  // HIDES — was documented only in a hover tooltip, and "I looked at it and
+  // it vanished" is a classic surprising interaction.
+  function buildLegend() {
+    const ul = document.getElementById('legendList');
+    ul.innerHTML = '';
+    for (const r of OVERLAY.legend) {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'legend-name';
+      name.textContent = r.title;
+      name.title = 'click to centre on this region';
+      name.onclick = () => {
+        cx = r.center.x;
+        cy = r.center.y;
+        if (zoom < Z_MAX - 1) zoom = Z_MAX - 1;
+        scheduleDraw();
+      };
+      const eye = document.createElement('button');
+      eye.type = 'button';
+      eye.className = 'legend-eye';
+      eye.textContent = 'hide';
+      eye.title = 'hide or show this region';
+      eye.setAttribute('aria-pressed', 'false');
+      eye.onclick = () => {
+        if (hiddenRegions.has(r.id)) {
+          hiddenRegions.delete(r.id);
+          li.classList.remove('hidden');
+          eye.textContent = 'hide';
+          eye.setAttribute('aria-pressed', 'false');
+        } else {
+          hiddenRegions.add(r.id);
+          li.classList.add('hidden');
+          eye.textContent = 'show';
+          eye.setAttribute('aria-pressed', 'true');
+        }
+        scheduleDraw();
+      };
+      li.append(name, eye);
+      ul.appendChild(li);
+    }
+  }
+
+  // Info panel for a clicked pin.
+  const panel = document.getElementById('panel');
+  function showPin(p) {
+    document.getElementById('panelTitle').textContent = p.title || 'Untitled';
+    const body = document.getElementById('panelBody');
+    body.textContent = p.desc || 'No description.';
+    const old = body.querySelector('img');
+    if (old) old.remove();
+    if (p.img) {
+      // Pin images: local when the map's media is downloaded (the payload
+      // rewrote the ref), otherwise the CDN url -- reachable online, and the
+      // note below is what offline users see instead of a broken image.
+      const img = document.createElement('img');
+      img.src = p.img;
+      img.onerror = () => {
+        const note = document.createElement('div');
+        note.className = 'img-missing';
+        note.textContent = 'Pin image not downloaded — fetch it from the hub with the map\'s "Get images" action.';
+        img.replaceWith(note);
+      };
+      // Click the image itself -> fullscreen lightbox, the way mapgenie's own
+      // viewer enlarges pin screenshots. Click anywhere or press Esc to close.
+      img.style.cursor = 'zoom-in';
+      img.addEventListener('click', () => {
+        const lb = document.createElement('div');
+        lb.className = 'lightbox';
+        const big = document.createElement('img');
+        big.src = img.src;
+        big.alt = p.title || 'pin image';
+        lb.appendChild(big);
+        const close = () => { lb.remove(); document.removeEventListener('keydown', onKey); };
+        const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+        lb.addEventListener('click', close, { once: true });
+        document.addEventListener('keydown', onKey);
+        document.body.appendChild(lb);
+      });
+      body.appendChild(img);
+    }
+    panel.classList.remove('hidden');
+  }
+  document.getElementById('panelClose').onclick = () => panel.classList.add('hidden');
+  // Escape closes the pin panel, the way it closes the search dropdown and
+  // the lightbox. The lightbox sits above the panel, so while one is open
+  // an Escape belongs to it — without this guard one press closes both.
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !panel.classList.contains('hidden') && !document.querySelector('.lightbox')) {
+      panel.classList.add('hidden');
+    }
+  });
+  document.getElementById('catShowAll').onclick = () => setAllCats(true);
+  document.getElementById('catHideAll').onclick = () => setAllCats(false);
+  searchInput.addEventListener('input', runSearch);
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { searchResults.style.display = 'none'; return; }
+    if (searchResults.style.display !== 'block' || !searchHits.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      searchIdx = Math.min(searchHits.length - 1, searchIdx + 1);
+      highlightHit();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      searchIdx = Math.max(0, searchIdx - 1);
+      highlightHit();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      chooseHit(searchIdx >= 0 ? searchIdx : 0);
+    }
+  });
+  // Close the dropdown on any click outside the search panel (rows inside it
+  // hide themselves on select).
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.closest && !e.target.closest('#searchPanel')) {
+      searchResults.style.display = 'none';
+    }
+  });
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
+    cv.style.width = W + 'px';
+    cv.style.height = H + 'px';
+    draw();
+  }
+
+  // Zoom limits. The pyramid bottoms out at z8, where the entire map is a
+  // SINGLE 256 px tile -- so a naive minimum of z8 renders the map 256 px wide on
+  // a ~1264 px viewport (measured: content box 256x256 = 1% of the viewport).
+  //
+  // Critically, the rect is 64x59 tiles at Z_MAX but the real map CONTENT is
+  // much smaller and mostly surrounded by void padding (measured on disk,
+  // non-blank tiles per level: z8 1/1, z9 4/4, z10 5/16, z11 15/64, z12 41/256,
+  // z13 126/960, z14 434/3776). The content is a central blob, so the rect
+  // covering the window does NOT mean the map fills the window. Measured
+  // content bounding box at each zoom (viewport 1264x625):
+  //   z11 -> 256x256 px  (4% of viewport)   z12 -> fills, z13 -> fills, z14 -> fills
+  // so the lowest genuinely usable zoom is z12. Below that, zoom in.
+  // The floor itself is per-map: applyOverlay() fills Z_USABLE from the payload
+  // field zUsable (measured per map by measure.mjs) -- never hardcoded here.
+
+  function minZoomFor(W_, H_) {
+    return Z_USABLE;
+  }
+  function fitZoom() {
+      return Math.max(Z_MIN, minZoomFor(W, H));
+    }
+
+    // Centre on the map and pick the zoom that fills the window. Split out because
+    // fitZoom() needs W/H, which only exist after the first resize().
+    //
+    // Also waits for the overlay: RECT/Z_MIN/Z_MAX/Z_USABLE only exist after
+    // applyOverlay() has run, so computing cx/cy/zoom any earlier would bake in
+    // zeros. The startup call is gone; applyOverlay() calls this as its last step.
+    function initView() {
+      if (!ready) return;
+      cx = (RECT.minX + RECT.maxX + 1) / 2;
+      cy = (RECT.minY + RECT.maxY + 1) / 2;
+      zoom = fitZoom();
+      scheduleDraw();
+    }
+
+  // Pixel position of tile (z,x,y)'s top-left on screen.
+    //
+    // cx/cy are in z14 tile UNITS, and wx/wy below are also in z14 units, so the
+    // multiplier must be screen px per z14 UNIT -- not screen px per tile.
+    //   px per tile     = TILE * 2^(zoom - z)      (this is `scale`)
+    //   px per z14 unit = px per tile / 2^(Z_MAX - z)
+    // Dividing by 2^(Z_MAX-z) is what makes this correct at EVERY zoom; without it
+    // the pitch came out 4x too wide at z12 and 2x at z13, so only 2 of 144 tiles
+    // landed on screen and the rest of the viewport was bare background.
+    function tileOrigin(z, x, y) {
+      const s = Z_MAX - z;
+      const wx = x << s, wy = y << s;               // -> z14 units
+      const perTile = TILE * Math.pow(2, zoom - z); // screen px per tile
+      const perZ14 = perTile / (1 << s);            // screen px per z14 unit
+      return [
+        (wx - cx) * perZ14 + W / 2,
+        (wy - cy) * perZ14 + H / 2,
+      ];
+    }
+
+  function draw() {
+    if (!ready) return;   // payload not applied yet; status line says "loading…"
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0a0a0c';
+    ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = zoom <= Z_MAX;   // smooth upscale above the served top
+
+    const z = Math.max(Z_MIN, Math.min(Z_MAX, Math.round(zoom)));  // tile LOD, unchanged
+    // Snap to integer zoom so tiles stay crisp, but keep the fractional offset.
+    const zf = z;
+    const scale = TILE * Math.pow(2, zoom - zf);
+
+    // Exact viewport coverage: the tiles whose span intersects the visible
+    // rect, no +1 margin. The pre-Phase-3c "+1 then floor/ceil" form requested
+    // ~4x the visible tiles (9x8 instead of 6x3 at z14). floor(left)..ceil(right)-1
+    // is the minimal intersecting set: x0's tile starts at or left of the viewport
+    // edge, x1's ends at or beyond it, and every tile between intersects.
+    const halfX = W / 2 / scale;
+    const halfY = H / 2 / scale;
+    const cxT = cx / Math.pow(2, Z_MAX - zf);
+    const cyT = cy / Math.pow(2, Z_MAX - zf);
+
+    const x0 = Math.floor(cxT - halfX), x1 = Math.ceil(cxT + halfX) - 1;
+    const y0 = Math.floor(cyT - halfY), y1 = Math.ceil(cyT + halfY) - 1;
+
+    let drawn = 0, skippedVoid = 0, viewMissing = 0;
+
+        // Void padding is OPAQUE BLACK, so a layer that paints it on top HIDES
+        // the other layer's real imagery (at z14, 3 coordinates have titles-v1
+        // real but clean-v1 void -- measured by check-layer-conflict.mjs).
+        // Only the BOTTOM enabled layer paints unconditionally; layers above
+        // skip void so the layer beneath shows through. Void is classified at
+        // BUILD TIME (payload layers[].real) and consulted as a Set lookup, so
+        // this loop never touches the network; the legacy probe (isVoidTile,
+        // above) covers payloads predating that field.
+        for (let li = 0; li < LAYERS.length; li++) {
+          const layer = LAYERS[li];
+          if (!layer.input.checked) continue;
+          for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+              // Build-time classification: upper-layer void tiles are skipped
+              // WITHOUT loading them -- one Set probe replaces a blocking HEAD
+              // per new tile, which is what made pan/zoom stutter on this map.
+              if (li > 0 && layer.real && !layer.real.has(`${zf}/${x}/${y}`)) {
+                skippedVoid++;
+                continue;
+              }
+              const img = getTile(layer.key, zf, x, y);
+              if (!img) {
+                // Count only 404'd tiles inside the current window; in-flight
+                // requests are reported by the "loading N" branch instead.
+                if (dead.has(key(layer.key, zf, x, y))) viewMissing++;
+                continue;
+              }
+              // Legacy payloads only: no layers[].real, so probe on demand.
+              if (li > 0 && !layer.real && isVoidTile(img)) { skippedVoid++; continue; }
+              const [px, py] = tileOrigin(zf, x, y);
+              ctx.drawImage(img, px, py, scale + 1, scale + 1);
+              drawn++;
+            }
+          }
+        }
+
+    const zt = 'z' + z;
+    if (zlabel.textContent !== zt) zlabel.textContent = zt;
+    const hud = document.getElementById('hud');
+    if (hud) {
+      const t = `z${zoom.toFixed(1)} · (${Math.round(cx)}, ${Math.round(cy)})`;
+      if (hud.textContent !== t) hud.textContent = t;
+    }
+    drawOverlay(zoom, scale);
+    const inFlight = requested - settled;
+    // Write to the span the draw loop owns, and only when it changed: an
+    // innerHTML reparse per frame is real cost during a drag, and rewriting
+    // #stat itself would clobber the regions/pins line applyOverlay appends.
+    const html = inFlight > 0
+      ? `loading ${inFlight}… &middot; <span class="err">${viewMissing} absent</span>`
+      : `${drawn} tiles &middot; z${z} &middot; <span class="err">${viewMissing} absent</span>`;
+    if (html !== lastStat) { statTiles.innerHTML = html; lastStat = html; }
+    if (inFlight > 0) frame = requestAnimationFrame(draw);
+    else frame = null;
+  }
+
+  function scheduleDraw() { if (ready && !frame) frame = requestAnimationFrame(draw); }
+
+  // Keyboard navigation: arrows/WASD pan, +/- zoom, F refits. Skipped while
+  // typing in the search box.
+  window.addEventListener('keydown', (e) => {
+    if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (!ready) return;
+    const pan = 120 / pxPerUnit();
+    switch (e.key) {
+      case 'ArrowLeft': case 'a': case 'A': cx -= pan; break;
+      case 'ArrowRight': case 'd': case 'D': cx += pan; break;
+      case 'ArrowUp': case 'w': case 'W': cy -= pan; break;
+      case 'ArrowDown': case 's': case 'S': cy += pan; break;
+      case '+': case '=': zoom = Math.min(Z_UI_MAX, zoom + 0.5); break;
+      case '-': case '_': zoom = Math.max(fitZoom(), zoom - 0.5); break;
+      case 'f': case 'F': initView(); break;
+      default: return;
+    }
+    e.preventDefault();
+    scheduleDraw();
+  });
+
+  // ---- interaction -------------------------------------------------------
+  let dragging = false, lastX = 0, lastY = 0;
+
+  // Screen pixels per z14 tile-unit at the CURRENT zoom.
+    //
+    // This is THE conversion factor for anything that turns a screen delta into a
+    // cx/cy delta (pan, wheel anchor, double-click). cx/cy live in z14 units, so
+    // dividing a pixel delta by "px per tile" instead was 2^(Z_MAX-zf) too large:
+    // panning moved 4x too fast at z12 and 2x too fast at z13.
+    function pxPerUnit() {
+      return TILE * Math.pow(2, zoom - Z_MAX);
+    }
+
+    // Screen pixels per tile at the given (possibly fractional) zoom. Used only
+    // for tile LOD sizing, never for cx/cy deltas.
+    function pxPerTile(z) {
+      return TILE * Math.pow(2, zoom - z);
+    }
+
+    cv.addEventListener('pointerdown', (e) => {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      cv.classList.add('dragging'); cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const s = pxPerUnit();                 // px -> z14 units
+      cx -= (e.clientX - lastX) / s;
+      cy -= (e.clientY - lastY) / s;
+      lastX = e.clientX; lastY = e.clientY;
+      scheduleDraw();
+    });
+    const endDrag = (e) => { dragging = false; cv.classList.remove('dragging'); try { cv.releasePointerCapture(e.pointerId); } catch (_) {} };
+    cv.addEventListener('pointerup', endDrag);
+    cv.addEventListener('pointercancel', endDrag);
+
+    cv.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      // Hold the point under the cursor fixed. Use the TRUE fractional zoom for
+      // both scales: rounding each end independently made s0/s1 jump at every .5
+      // boundary and drifted the anchor by up to 124 px per notch.
+      const s0 = pxPerUnit();
+      zoom = Math.max(fitZoom(), Math.min(Z_UI_MAX, zoom - e.deltaY * 0.0022));
+      const s1 = pxPerUnit();
+      cx += (e.clientX - W / 2) / s0 - (e.clientX - W / 2) / s1;
+      cy += (e.clientY - H / 2) / s0 - (e.clientY - H / 2) / s1;
+      scheduleDraw();
+    }, { passive: false });
+
+    cv.addEventListener('dblclick', (e) => {
+      // Zoom FIRST, then pan with anchor-preserving s0/s1 algebra so the clicked
+      // point stays under the cursor (0 drift). Using only the post-zoom scale
+      // would give 2× the click offset; the s0/s1 form cancels it out. If zoom
+      // is clamped at Z_MAX no pan is needed — the pin stays where it is.
+      const newZoom = Math.min(Z_UI_MAX, zoom + 1);
+      if (newZoom !== zoom) {
+        const s0 = pxPerUnit();           // at current zoom
+        zoom = newZoom;
+        const s1 = pxPerUnit();           // at new zoom
+        cx += (e.clientX - W / 2) / s0 - (e.clientX - W / 2) / s1;
+        cy += (e.clientY - H / 2) / s0 - (e.clientY - H / 2) / s1;
+      }
+      scheduleDraw();
+    });
+
+  // Click (without drag) selects the nearest pin and shows its description.
+  let downAt = null;
+  cv.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
+  cv.addEventListener('pointerup', (e) => {
+    if (!downAt) return;
+    const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
+    downAt = null;
+    if (moved > 5) return; // it was a pan, not a click
+    const best = pinAt(e.clientX, e.clientY);
+    if (best) showPin(best);
+  });
+
+  // Nearest pin to a viewport point, or null. The hit area matches what the
+  // user sees: sprite pins hit anywhere on their DRAWN rectangle (the sprite
+  // is bottom-centre anchored at natural frame size, so its body towers
+  // ~frame.h above the anchor -- a tip-only circle missed the obvious middle,
+  // user-reported), dot pins hit a generous circle. +4 px forgiveness around
+  // the sprite. Category-hidden and globally hidden pins are not clickable:
+  // they are not drawn, and selecting an invisible pin reads as a mis-click.
+  // Ties break to the nearest anchor. Shared by the click handler
+  // (selection) and the hover handler (cursor).
+  function pinAt(clientX, clientY) {
+    if (!ready || !OVERLAY || !elPins.checked) return null;
+    const s = TILE * Math.pow(2, zoom - Z_MAX);
+    let best = null, bestD = Infinity;
+    for (const p of OVERLAY.points) {
+      if (hiddenCats.has(p.cat)) continue;
+      const sx = (p.x - cx) * s + W / 2;
+      const sy = (p.y - cy) * s + H / 2;
+      const frame = FRAMES.get(p.cat);
+      let hit;
+      if (frame) {
+        const pad = 4;
+        hit = clientX >= sx - frame.w / 2 - pad && clientX <= sx + frame.w / 2 + pad
+           && clientY >= sy - frame.h - pad && clientY <= sy + pad;
+      } else {
+        hit = Math.hypot(sx - clientX, sy - clientY) <= 14;
+      }
+      if (hit) {
+        const d = Math.hypot(sx - clientX, sy - clientY);
+        if (d < bestD) { bestD = d; best = p; }
+      }
+    }
+    return best;
+  }
+
+  // Hover: pointer cursor over pins that actually open something (an image or
+  // a description); bare-title pins and empty map keep the grab cursor. The
+  // inline cursor is CLEARED while dragging so the #map.dragging grabbing
+  // rule shows through -- an inline style would otherwise override the class
+  // and keep saying 'pointer' mid-pan. rAF-throttled: mousemove fires far
+  // more often than frames and the hit-test scans every pin.
+  let hoverPin = false;
+  let hoverScheduled = false;
+  let hoverEvent = null;
+  cv.addEventListener('pointermove', (e) => {
+    hoverEvent = e;
+    if (hoverScheduled) return;
+    hoverScheduled = true;
+    requestAnimationFrame(() => {
+      hoverScheduled = false;
+      const ev = hoverEvent;
+      hoverEvent = null;
+      if (!ev) return;
+      if (dragging) {
+        if (hoverPin) { hoverPin = false; cv.style.cursor = ''; }
+        return;
+      }
+      const p = pinAt(ev.clientX, ev.clientY);
+      const rich = Boolean(p && (p.img || p.desc));
+      if (rich !== hoverPin) {
+        hoverPin = rich;
+        cv.style.cursor = rich ? 'pointer' : '';
+      }
+    });
+  });
+
+  document.getElementById('zin').onclick = () => { zoom = Math.min(Z_UI_MAX, zoom + 1); scheduleDraw(); };
+  document.getElementById('zout').onclick = () => { zoom = Math.max(fitZoom(), zoom - 1); scheduleDraw(); };
+  document.getElementById('fit').onclick = () => {
+    if (!ready) return;
+    zoom = fitZoom();
+    cx = (RECT.minX + RECT.maxX + 1) / 2;   // centre x in z14 tile units
+    cy = (RECT.minY + RECT.maxY + 1) / 2;   // centre y in z14 tile units
+    scheduleDraw();
+  };
+  // Layer toggles are created (and wired) by buildLayerToggles() in applyOverlay().
+
+  // Touch pinch.
+  let pinch = null;
+  cv.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      pinch = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY), z: zoom };
+    }
+  }, { passive: true });
+  cv.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && pinch && pinch.d > 0) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      zoom = Math.max(fitZoom(), Math.min(Z_MAX, pinch.z + Math.log2(d / pinch.d)));
+      scheduleDraw();
+    }
+  }, { passive: true });
+  cv.addEventListener('touchend', () => { pinch = null; }, { passive: true });
+
+  window.addEventListener('resize', () => { resize(); initView(); });
+  resize();
+  // NO initView() here any more: there is no RECT/Z_MIN/Z_MAX/Z_USABLE until the
+  // payload lands, so the first real view is computed by applyOverlay() below.
+
+  // One checkbox per tile-set layer in the payload (labels come from the page
+  // scrape), replacing the two hardcoded Titles/Clean toggles. The viewer-generic
+  // legend/pins toggles stay in the static markup.
+  function buildLayerToggles(d) {
+    const box = document.getElementById('layerList');
+    box.innerHTML = '';
+    const src = (d.layers && d.layers.length)
+      ? d.layers
+      : (d.tileSets || []).map((key) => ({ key, label: key }));
+    LAYERS = src.map((l, i) => {
+      const id = 'lyrLayer' + i;
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.id = id;
+      input.checked = true;
+      input.onchange = scheduleDraw;
+      const label = document.createElement('label');
+      label.append(input, ' ' + (l.label || l.key));
+      box.appendChild(label);
+      // The element ref (not the id -- no per-frame getElementById) and the
+      // build-time real-tile set used to skip upper-layer void without I/O.
+      return { key: l.key, input, real: Array.isArray(l.real) ? new Set(l.real) : null };
+    });
+  }
+
+  // Load legend + pins + the per-map constants, then build the sidebar and the
+    // first real view. Until this lands the page shows "loading…" and draws nothing.
+    //
+    // TWO SOURCES, because the two hosting modes fail differently:
+    //   maps/<game>/<map>/overlay.js   - a <script src> assigns window.__OVERLAY__.
+    //                                    Works from file://.
+    //   maps/<game>/<map>/overlay.json - fetched. BLOCKED from file:// (Chrome
+    //                                    gives a file:// page an opaque origin,
+    //                                    so a sibling fetch() simply fails).
+    // So prefer the script, fall back to fetch, and if both fail say so loudly
+    // instead of silently wiping the status line the way the old catch() did.
+    function applyOverlay(d, how) {
+      // ---- per-map constants (all previously hardcoded in this file) --------
+      // The tab title follows the loaded map -- the hardcoded <title> is only
+      // the pre-payload default (it used to say Hallownest on every map).
+      document.title = (d.title ? d.title + ' — ' : '') + 'Offline Map';
+      BASE = d.base;   // tiles/<game>/<map>/<set>/<z>/<segA>/<segB>.jpg
+      // Segment order per the site's own template; the payload carries it.
+      AXIS = d.axis === 'xy' ? 'xy' : 'yx';
+      RECT = d.rect;   // authoritative extent from the build step
+      Z_MIN = d.zoomMin;
+      Z_MAX = d.zoomMax;
+    Z_UI_MAX = d.zoomUiMax ?? d.zoomMax;
+      Z_USABLE = d.zUsable;
+      // 256 is the MapGenie platform tile size; the payload carries no tile-size
+      // key (see build-viewer-data.mjs), so the platform constant is the default.
+      TILE = d.tileSize ?? 256;
+      buildLayerToggles(d);
+
+      OVERLAY = { legend: [], points: [], ...d };
+      ready = true;                // unblocks initView()/scheduleDraw()/draw()
+      buildLegend();
+      buildCategorySidebar();      // populates CATS (pins draw as dots until
+      rebuildFrames();             //  markers.json lands and re-runs this)
+      loadMarkers(d.markers);
+      initView();
+      const n = document.getElementById('legendList').children.length;
+      const p = OVERLAY.points.length;
+      if (n || p) {
+        window.__overlaySource = how;
+        // Only append; never overwrite the tile stats the draw loop owns.
+        const el = document.getElementById('stat');
+        el.insertAdjacentHTML(
+          'beforeend',
+          ` · <span class="ok">${n} regions · ${p} pins (${how})</span>`
+        );
+      } else {
+        window.__overlaySource = 'empty';
+      }
+    }
+
+    function overlayFailed() {
+      window.__overlaySource = 'failed';
+      const el = document.getElementById('stat');
+      el.insertAdjacentHTML(
+        'beforeend',
+        ' · <span class="err">no legend/pins: run build-viewer-data.mjs' +
+          (location.protocol === 'file:'
+            ? ' &mdash; or open via http://localhost:8899/viewer/index.html'
+            : '') +
+          '</span>'
+      );
+    }
+
+    // WHICH map: read from #map=<game>/<map> hash (Phase 4). Falls back to DEFAULT_MAP.
+    function getMapKeyFromHash() {
+      const h = location.hash.slice(1);
+      const m = /^map=([a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*)$/.exec(h);
+      return m ? m[1] : DEFAULT_MAP;
+    }
+
+    // Initialize the map switcher dropdown from maps-index.json
+    async function initMapSwitcher() {
+      const select = document.getElementById('mapSelect');
+      try {
+        const resp = await fetch('maps-index.json');
+        if (!resp.ok) throw new Error('maps-index.json not found');
+        const idx = await resp.json();
+        select.innerHTML = '';
+        // Repurposed (user): the switcher lists only the CURRENT game's maps,
+        // and hides entirely when that game has just one -- a single-option
+        // dropdown is noise.
+        const currentGame = getMapKeyFromHash().split('/')[0];
+        const gameMaps = idx.maps.filter((m) => m.key.split('/')[0] === currentGame);
+        for (const m of gameMaps) {
+          const opt = document.createElement('option');
+          opt.value = m.key;
+          opt.textContent = m.title;
+          select.appendChild(opt);
+        }
+        select.value = getMapKeyFromHash();
+        document.getElementById('mapSwitcherPanel').style.display = gameMaps.length > 1 ? '' : 'none';
+      } catch (e) {
+        // Fallback: only the default map
+        select.innerHTML = `<option value="${DEFAULT_MAP}">Hallownest</option>`;
+        select.value = DEFAULT_MAP;
+      }
+    }
+
+    // Load a map by key (used by hashchange and dropdown change)
+    async function loadMap(mapKey) {
+      // Per-map state reset: each map has its own BASE, so old tile URLs are
+      // never reused and would otherwise pile up for the whole session (and
+      // dead.size is the on-screen "absent" stat). An in-flight tile from the
+      // old map can still land after this clear and re-add a handful of stale
+      // entries -- accepted, not forgotten.
+      cache.clear(); dead.clear(); voidCache.clear(); requested = 0; settled = 0;
+      window.__overlaySource = 'pending';
+      const s = document.createElement('script');
+      s.src = `maps/${mapKey}/overlay.js`;
+      s.onload = () => {
+        if (window.__OVERLAY__) applyOverlay(window.__OVERLAY__, 'overlay.js');
+        else overlayFailed();
+      };
+      s.onerror = () => {
+        fetch(`maps/${mapKey}/overlay.json`)
+          .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+          .then((d) => applyOverlay(d, 'overlay.json'))
+          .catch(overlayFailed);
+      };
+      document.head.appendChild(s);
+    }
+
+    // Initialize
+    await initMapSwitcher();
+
+    // Listen for dropdown changes
+    document.getElementById('mapSelect').addEventListener('change', (e) => {
+      const newKey = e.target.value;
+      location.hash = `map=${newKey}`;
+    });
+
+    // Listen for hash changes (back/forward, direct links)
+    window.addEventListener('hashchange', () => {
+      const newKey = getMapKeyFromHash();
+      document.getElementById('mapSelect').value = newKey;
+      loadMap(newKey);
+    });
+
+    // Initial load from hash
+    loadMap(getMapKeyFromHash());
+  })();
+</script>
+</body>
+</html>

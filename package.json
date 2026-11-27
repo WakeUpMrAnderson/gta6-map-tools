@@ -1,0 +1,12 @@
+{
+  "name": "mapgenie-offline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline mapgenie mirror. Zero runtime dependencies except sharp, pinned exact below (the one sanctioned dependency, AGENTS.md): everything else is node builtins plus the repo's own lib/. The suite and every other script stay npm-free; 'npm install' (bare -- never 'npm install sharp', which would float this pin) provisions sharp only for optimize-images.mjs. No lockfile by policy, so the exact pin is the drift control.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "sharp": "0.35.5"
+  }
+}
