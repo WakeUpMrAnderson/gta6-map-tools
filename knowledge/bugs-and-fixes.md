@@ -1279,3 +1279,21 @@ coerced via `parseFloat`. Pinned in `test/extent.test.mjs`: the measured
 GTA 6 string shape, the numeric shape, junk/nulls dropping. With the fix,
 measure fetches 4,061 pins and the pin-driven extent fires
 (`x32561..32718 → x32557..32722, 4061 pins + pad 4`).
+
+## The sweep that died at 95%: the body read has no retry (2026-11-28)
+
+`measure.mjs`'s night-v3 interior died at 25878/27239 with pmap surfacing
+`terminated` (undici's mid-body termination). The CDN throttle was the
+context (interior throughput 82/s -> 13/s across the run) but the defect was
+ours: `resilientFetch`/`fetchWithRetry` bound CONNECT + STATUS with timeouts
+and bounded retries, yet the BODY read runs in the caller --
+`measure.getTile`'s `r.arrayBuffer()` had no retry, and a terminated body
+cannot resume, so one dropped stream killed a 40-minute sweep. (The mirror
+was already tolerant: `downloadPlan` traps per-tile throws into the
+`failures` list and a re-run resumes -- measure's batch semantics are
+exit-on-error, which is right for a boundary sweep but needed the body
+covered.)
+
+Fix: `getTile` retries the WHOLE request up to 3 attempts with 1s/2s
+backoff on any error except 403 (definitive absence breaks early) and 701
+(WAF exit). Same shape as the mirror's per-tile retry, one level up.

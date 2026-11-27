@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { CONCURRENCY, TILES_CDN } from '../lib/config.mjs';
-import { fetchPageWithRetry, fetchWithRetry, pmap, progress } from '../lib/http.mjs';
+import { fetchPageWithRetry, fetchWithRetry, pmap, progress, sleep } from '../lib/http.mjs';
 import { MAPS } from '../lib/maps.mjs';
 import { touchesWorldEdge, trimVoidEdges } from '../lib/rect.mjs';
 import { holePattern, rectCells, shiftRectDown } from '../lib/sweep.mjs';
@@ -93,14 +93,33 @@ async function getTile(set, z, x, y) {
   const key = `${set.path}/${z}/${x}/${y}`;
   if (cache.has(key)) return cache.get(key);
   const url = tileUrl(set, z, x, y);
-  const r = await fetchWithRetry(url);
-  if (r.status === 701) { console.error(`\n${WAF_HINT}`); process.exit(1); }
+  // Body-read refetch: fetchWithRetry bounds connect + status, but the BODY
+  // read runs here, in the caller, with no retry at all -- and a throttled
+  // CDN can kill a body mid-read ("terminated", undici). Measured 2026-11-28:
+  // the night-v3 interior died at 95% (25878/27239) from exactly one
+  // exhausted "terminated". A terminated body cannot resume, so refetch the
+  // whole request; 403 breaks early (definitive absence, never re-asked).
   let v = null;
-  if (r.status === 200) {
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new Error(`${url}: 200 but not a JPEG`);
-    v = createHash('md5').update(buf).digest('hex');
-  } else if (r.status !== 403) throw new Error(`${url}: HTTP ${r.status}`);
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3 && v === null; attempt++) {
+    try {
+      const r = await fetchWithRetry(url);
+      if (r.status === 701) { console.error(`\n${WAF_HINT}`); process.exit(1); }
+      if (r.status === 200) {
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new Error(`${url}: 200 but not a JPEG`);
+        v = createHash('md5').update(buf).digest('hex');
+      } else if (r.status === 403) {
+        break; // absent: definitive, no refetch
+      } else {
+        throw new Error(`${url}: HTTP ${r.status}`);
+      }
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) await sleep(1000 * attempt);
+    }
+  }
+  if (v === null && lastErr) throw lastErr;
   cache.set(key, v);
   return v;
 }
