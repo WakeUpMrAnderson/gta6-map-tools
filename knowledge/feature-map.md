@@ -97,3 +97,37 @@ harness · 🔬 manual-only (browser/keyboard, no automated check).
 - covers refresh + online catalog update (minutes-long CDN sweeps; the offline
   rebuild exercises the same drawer→job→SSE path)
 - Archive move on demand (destructive full-archive copy; verified 2026-11-08)
+
+## Standalone viewer + bundle (gta6 engine)
+
+| Feature | Entry / handle | Done criterion | Verified |
+|---|---|---|---|
+| Bundle boots into its own game | `viewer/index.html` (file:// or HTTP) | Rewritten DEFAULT_MAP + fallback label; payload loads via overlay.js; tiles + pins render | ✅ 2026-11-28 (headless file:// screenshots ×4 builds) |
+| Day/Night single toggle | layer checkbox "Night map" | One checkbox (not two stacked layers); unchecked=Day, checked=Night; void-skip keys off the first VISIBLE layer | ✅ 2026-11-28 (IAB drive: toggle → 0 absent both styles) |
+| Marker frames under file:// | open from disk | Pin icons render (script-flavour markers.js; Chrome blocks fetch + sync XHR on file:// pages) | ✅ 2026-11-28 (headless file://: sprites visible) |
+| Guides browser | `Guides` button (count badge) | Drawer with 24 guides / 1,484 rows; accordion fold+fade; search across titles/regions/info; region chips; security/take-value tags | ✅ 2026-11-28 (IAB drive: banks expanded, chips rendered) |
+| Guide fly-to + breathing pin | `Show on map` per row | Map flies to the row's exact pin (locationIds binding), pin panel opens, the target sprite pulses 1.0–1.3× over a two-tone ring until drag/Esc/new flight | ✅ 2026-11-28 (IAB: z14 tiles at target, panel opened; pulse motion itself unobservable in the suspended-render harness — code path pinned by the pulse-chain fix) |
+| Found tracker | row checkboxes + pin-panel Found toggle | localStorage per game (site pin ids); found pins dim to 30%; per-guide "n/m found" + bars; drawer total; session tally | ✅ 2026-11-28 (IAB: 2/22 banks, bar 9%, "2/1,484 found") |
+| Uniform guide heads | drawer list | One line per guide: category-only title (boilerplate stripped), bar, fixed-width "n/m found"; no wrapping | ✅ 2026-11-28 (IAB screenshot) |
+| Drawer filters + sort | "unfound only" checkbox, region select, sort select | Rows filter by found-state + region; sorts: site order / A→Z / take value ↓ (top-end parse) | ✅ 2026-11-28 (IAB drive: take-value sort ordered banks $135k→$100k; filters rendered) |
+| Remaining haul | drawer sub-line | Sum of top take values across unfound rows, formatted $ | ✅ 2026-11-28 (IAB: $2,003,700 remaining haul displayed) |
+| Progress export/import | Export / Import buttons | JSON file of pin ids round-trips through localStorage | 🔬 manual-only (download/upload need a real browser) |
+| Hover ping | guide row hover | 700 ms fading ring at the row's pin | 🔬 manual-only (hover+animation) |
+| Personal notes | pin panel textarea | Autosaved per pin (localStorage), survives reload | ✅ 2026-11-28 (IAB drive: typed → reload → persisted) |
+| Route planning | pin-panel "Add to route" | Ordered stops persisted; polyline + numbered badges on the map; clear button | ✅ 2026-11-28 (IAB drive: 2-stop route, blue line + numbered badges + panel, hash write-back) |
+| Pin clustering | zoom below ~z12.7 (s < 20px/z14-unit) | Count bubbles on a screen grid; found-ratio green underline; fully-found clusters dim; click zooms in | ✅ 2026-11-28 (IAB drive: z11 bubbles 1–79, sprites at z14; LOD-scale gate bug caught by this drive and fixed) |
+| Category fade | untick a category | Pins fade to 18% instead of vanishing | ✅ 2026-11-28 (IAB drive: ATM unticked → checkbox greys, sprites fade) |
+| Deep links | `#map=<key>&pin=<id>` | Boots/flys to the pin; flights write the hash back (replaceState); same-map hash changes fly instead of reload | ✅ 2026-11-28 (IAB drive: flight wrote `…&pin=1090138`) |
+| Auto Night | open the map after 19:00 / before 07:00 | Initial Night-map state follows the clock; afterwards the checkbox is the user's | 🔬 manual-only (time-of-day) |
+| Ground-truth check | `check-ground-truth.mjs <key>` | ONE live CDN tile byte-compared at the registry axis shape; MISMATCH = transposed mirror | ✅ 2026-11-28 (leonida: 12,993 B, md5 109d4fc3…, OK at yx) |
+| Guides refresh diff | `fetch-guides.mjs <game> --diff` | Refetch + locationId-keyed diff report (+added/−removed/~renamed) before overwriting | ✅ 2026-11-28 (live run: +0/−0/~0 same-day capture; unit-pinned diffGuides) |
+| Upstream drift check (MANUAL) | `check-upstream.mjs <game>` | One-shot live-vs-local slug+row-count report; never scheduled | ✅ 2026-11-28 (live run below) |
+| WebP tiles | `build-bundle.mjs --webp-tiles` | Tile pyramid converted to WebP (bundle-only, archive keeps JPEGs), payload tileExt=webp | ⚙️ build measured (see commit) |
+| PWA wrapper | `build-bundle.mjs --pwa` | manifest.webmanifest + cache-first sw.js generated; SW registration guarded to http(s) | ⚙️ 2026-11-28 (files + wiring unit-pinned; runtime install needs serving) |
+| Bottom-sheet drawer | viewport ≤ 640px | Drawer becomes a 56vh bottom sheet; pin panel fits narrow viewports | 🔬 manual-only (narrow viewport) |
+
+Notes: the IAB test harness suspends rendering for backgrounded tabs (rAF
+never fires), so animated/mouse-dependent behaviors carry 🔬 or were verified
+against the static state each feature leaves behind. file:// viewer boot stays
+outside browser automation (goto rejects file:); headless Chrome at file:// is
+the boot verifier of record.

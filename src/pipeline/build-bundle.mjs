@@ -9,6 +9,7 @@
 //
 // Usage:
 //   node src/pipeline/build-bundle.mjs <game> [--map <slug>] [--dest <dir>]
+//                                           [--webp-tiles] [--pwa]
 //
 // <game> maps must be ready (overlay payload + tile manifest on disk).
 // Default dest: <repo>/out/bundle-<game> (gitignored like the rest of out/).
@@ -64,7 +65,14 @@ if (ready.length === 0) {
   process.exit(1);
 }
 
-const { perMap, files, bytes } = await assembleBundle({ maps: ready, viewerIndex: VIEWER_INDEX, archiveRoot: outPath(), dest });
+const { perMap, files, bytes } = await assembleBundle({
+  maps: ready,
+  viewerIndex: VIEWER_INDEX,
+  archiveRoot: outPath(),
+  dest,
+  webpTiles: args.includes('--webp-tiles'),
+  pwa: args.includes('--pwa'),
+});
 
 const gb = (n) => `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 console.log(`bundle: ${dest}`);

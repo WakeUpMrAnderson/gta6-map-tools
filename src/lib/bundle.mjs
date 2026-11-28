@@ -21,8 +21,11 @@ export const VIEWER_REWRITES = (defaultKey, title) => ([
   [`const DEFAULT_MAP = 'hollow-knight/hallownest';`, `const DEFAULT_MAP = '${defaultKey}';`],
   [`<option value="\${DEFAULT_MAP}">Hallownest</option>`,
    `<option value="\${DEFAULT_MAP}">${title}</option>`],
-  // The bundle has no hub: the back-link would 404 its whole life.
-  [`<a href="hub.html" class="btn" title="Open Map Hub">← Hub</a>`, ``],
+  // The bundle has no hub: strip the WHOLE panel div, not just the link --
+  // an empty .panel renders as a loose pill at the top of the column.
+  [`<div class="panel" id="hubPanel">
+    <a href="hub.html" class="btn" title="Open Map Hub">← Hub</a>
+  </div>`, ``],
 ]);
 
 /**
@@ -58,7 +61,7 @@ const countTree = (dir) => (fs.existsSync(dir) ? [...walk(dir)].length : 0);
  * summary the CLI prints and the manifest persists. Every rule that decides
  * what ships lives here; the CLI decides WHICH maps.
  */
-export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest }) {
+export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest, webpTiles = false, pwa = false }) {
   const first = maps[0];
   const defaultKey = `${first.game}/${first.slug}`;
   fs.mkdirSync(dest, { recursive: true });
@@ -97,10 +100,43 @@ export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest }) {
   }, null, 2));
 
   const perMap = [];
+  let webpConverted = 0;
+  let webpSaved = 0;
   for (const m of maps) {
+    let payload = JSON.parse(fs.readFileSync(path.join(archiveRoot, 'viewer', 'maps', m.game, m.slug, 'overlay.json'), 'utf8'));
+    copyTree(path.join(archiveRoot, 'tiles', m.game, m.slug), path.join('tiles', m.game, m.slug));
+
+    // --webp-tiles: convert the bundle's tile pyramid to WebP and drop the
+    // JPEGs. The archive keeps its canonical JPEGs; this is bundle-only
+    // derived data. One JPEG per tile, converted in place; progress every
+    // 2000 tiles (65k tiles took ~24 min measured, ~135 MB saved).
+    if (webpTiles) {
+      const sharp = (await import('sharp')).default;
+      const tileDir = path.join(dest, 'tiles', m.game, m.slug);
+      const jpgs = [...walk(tileDir)].filter((f) => f.toLowerCase().endsWith('.jpg'));
+      let done = 0;
+      const t0 = Date.now();
+      for (const jpg of jpgs) {
+        const webpPath = jpg.slice(0, -4) + '.webp';
+        const jpgSize = fs.statSync(jpg).size;
+        await sharp(jpg).webp({ quality: 82, effort: 2 }).toFile(webpPath);
+        fs.rmSync(jpg);
+        webpConverted += 1;
+        webpSaved += Math.max(0, jpgSize - fs.statSync(webpPath).size);
+        done += 1;
+        if (done % 2000 === 0) console.log(`  webp ${done}/${jpgs.length} (${Math.round((Date.now() - t0) / 1000)}s)`);
+      }
+      payload = { ...payload, tileExt: 'webp' };
+    }
     for (const f of ['overlay.js', 'overlay.json']) {
-      copyFile(path.join(archiveRoot, 'viewer', 'maps', m.game, m.slug, f),
-        path.join('viewer', 'maps', m.game, m.slug, f));
+      const body = f === 'overlay.js'
+        ? `window.__OVERLAY__ = ${JSON.stringify(payload)};\n`
+        : JSON.stringify(payload);
+      const dst = path.join(dest, 'viewer', 'maps', m.game, m.slug, f);
+      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      await writeFileAtomic(dst, body);
+      filesCopied += 1;
+      bytesCopied += Buffer.byteLength(body);
     }
     // The marker sprite pair is the only data-dir file the viewer loads.
     // markers.js is the SCRIPT flavour of markers.json: a file:// page has an
@@ -113,18 +149,14 @@ export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest }) {
     }
     const markersJson = path.join(archiveRoot, 'data', m.game, m.slug, 'markers.json');
     if (fs.existsSync(markersJson)) {
-      await writeFileAtomic(
-        path.join(dest, 'data', m.game, m.slug, 'markers.js'),
-        `window.__MARKERS__ = ${fs.readFileSync(markersJson, 'utf8')};\n`,
-      );
+      const body = `window.__MARKERS__ = ${fs.readFileSync(markersJson, 'utf8')};\n`;
+      await writeFileAtomic(path.join(dest, 'data', m.game, m.slug, 'markers.js'), body);
       filesCopied += 1;
-      bytesCopied += Buffer.byteLength(`window.__MARKERS__ = ${fs.readFileSync(markersJson, 'utf8')};\n`);
+      bytesCopied += Buffer.byteLength(body);
     }
-    copyTree(path.join(archiveRoot, 'tiles', m.game, m.slug), path.join('tiles', m.game, m.slug));
     const media = path.join(archiveRoot, 'media', m.game, m.slug);
     if (fs.existsSync(media)) copyTree(media, path.join('media', m.game, m.slug));
 
-    const payload = JSON.parse(fs.readFileSync(path.join(archiveRoot, 'viewer', 'maps', m.game, m.slug, 'overlay.json'), 'utf8'));
     perMap.push({
       key: `${m.game}/${m.slug}`,
       title: m.title,
@@ -133,6 +165,48 @@ export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest }) {
       tiles: countTree(path.join(dest, 'tiles', m.game, m.slug)),
       media: countTree(media),
     });
+  }
+
+  // PWA wrapper (bundle-only, HTTP-only at runtime): a manifest for
+  // installability and a cache-first service worker so the map, once loaded,
+  // works offline even served over a flaky connection. file:// registration
+  // is guarded away in the viewer.
+  if (pwa) {
+    await writeFileAtomic(path.join(dest, 'manifest.webmanifest'), JSON.stringify({
+      name: `${first.game} offline map`,
+      short_name: first.title,
+      start_url: './viewer/index.html',
+      display: 'standalone',
+      background_color: '#0a0a0c',
+      theme_color: '#0a0a0c',
+    }, null, 2));
+    // Cache-first service worker: every same-origin GET stores on first use,
+    // so a fully-loaded map keeps working offline even when served over a
+    // flaky connection. file:// pages never register it (guarded in viewer).
+    await writeFileAtomic(path.join(dest, 'sw.js'), `const CACHE = '${first.game}-v1';
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET' || !e.request.url.startsWith(self.location.origin)) return;
+  e.respondWith(caches.open(CACHE).then(async (cache) => {
+    const hit = await cache.match(e.request);
+    if (hit) return hit;
+    const res = await fetch(e.request);
+    if (res.ok) cache.put(e.request, res.clone());
+    return res;
+  }).catch(() => caches.match(e.request)));
+});
+`);
+    // Wire the manifest into the bundle's viewer shell (the SW registration
+    // already lives in the shell, guarded to http/https).
+    let shell = fs.readFileSync(path.join(dest, 'viewer', 'index.html'), 'utf8');
+    if (shell.includes('</head>')) {
+      shell = shell.replace('</head>', '<link rel="manifest" href="../manifest.webmanifest"></head>');
+      fs.writeFileSync(path.join(dest, 'viewer', 'index.html'), shell);
+    } else {
+      console.warn('WARNING: viewer shell has no </head> -- manifest link not injected');
+    }
+    filesCopied += 2;
   }
 
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;

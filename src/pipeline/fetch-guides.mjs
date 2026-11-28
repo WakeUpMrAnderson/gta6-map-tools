@@ -18,20 +18,21 @@
 // </p><ul><li>...). They are RESTRUCTURED at scrape time into [{label, values}]
 // so the viewer never renders upstream markup -- the guides browser presents
 // the same facts in its own design language.
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fetchPageWithRetry } from '../lib/http.mjs';
 import { dataDir } from '../lib/maps.mjs';
 import { outPath } from '../lib/paths.mjs';
 import { logWarn } from '../lib/errors.mjs';
 import { parseGuidePage, parseGuideLinks } from '../lib/guides-parser.mjs';
+import { diffGuides } from '../lib/guide-utils.mjs';
 
 const game = process.argv[2];
 if (!game || game.includes('/') || game.startsWith('--')) {
   console.error('usage: node src/pipeline/fetch-guides.mjs <game>');
   process.exit(1);
 }
-const refetch = process.argv.includes('--refetch');
+const refetch = process.argv.includes('--refetch') || process.argv.includes('--diff');
 
 const OUT = path.join(dataDir({ game, slug: '' }), 'guides.json');
 
@@ -81,6 +82,44 @@ for (const slug of slugs) {
 }
 
 // ---- 3. persist ----------------------------------------------------------------
+
+// --diff: the whole point of a refresh is knowing WHAT changed upstream. The
+// comparison is locationId-keyed (stable site pin ids) via diffGuides; the
+// fresh capture still writes over guides.json either way.
+if (process.argv.includes('--diff') && existing) {
+  const d = diffGuides(existing.guides, guides);
+  console.log(`diff vs previous capture: +${d.added.length} added, -${d.removed.length} removed, ~${d.changed.length} renamed`);
+  for (const r of d.added.slice(0, 20)) console.log(`  + ${r.slug}: ${r.title}`);
+  for (const r of d.removed.slice(0, 20)) console.log(`  - ${r.slug}: ${r.title}`);
+  for (const r of d.changed.slice(0, 20)) console.log(`  ~ ${r.slug}: ${r.title}`);
+}
+
+// Consistency: a guide row's locationId must exist in one of the game maps'
+// pins.json files (the fly-to contract). A mismatch means the site renumbered
+// pins or the map data is stale -- say so loudly rather than shipping dead
+// "Show on map" buttons. Guides are game-level; pins are map-level, so every
+// map dir of the game contributes ids.
+try {
+  const gameDir = dataDir({ game, slug: '' });
+  const pinIds = new Set();
+  for (const ent of await readdir(gameDir, { withFileTypes: true }).catch(() => [])) {
+    if (!ent.isDirectory()) continue;
+    try {
+      const pins = JSON.parse(await readFile(path.join(gameDir, ent.name, 'pins.json'), 'utf8'));
+      for (const p of pins) if (Number.isFinite(p.id)) pinIds.add(p.id);
+    } catch { /* a map dir without pins.json contributes nothing */ }
+  }
+  if (pinIds.size > 0) {
+    let orphan = 0;
+    for (const g of guides) for (const r of g.rows) {
+      if (r.locationId != null && !pinIds.has(r.locationId)) orphan += 1;
+    }
+    if (orphan > 0) {
+      console.warn(`WARNING: ${orphan} guide rows reference pins missing from the maps' pins.json -- their Show-on-map buttons will be disabled`);
+      await logWarn('guides', `${orphan} guide rows reference pins missing from pins.json`, { key: game });
+    }
+  }
+} catch { /* no map data yet (fetch-data not run) -- nothing to check */ }
 
 const payload = {
   game,

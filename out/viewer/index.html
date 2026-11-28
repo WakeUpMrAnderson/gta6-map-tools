@@ -69,6 +69,28 @@
   .lightbox { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88); display: flex; align-items: center; justify-content: center; z-index: 70; cursor: zoom-out; }
   .lightbox img { max-width: 96vw; max-height: 96vh; border-radius: 8px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6); }
 
+  /* Per-pin widgets: the Found toggle, Add-to-route, and the autosaved note. */
+  .pinActions { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; }
+  .pinFound { display: flex; align-items: center; gap: 5px; color: #9ece6a; cursor: pointer; }
+  .pinNoteWrap { margin-top: 6px; }
+  textarea.pinNote {
+    width: 100%; min-height: 44px; resize: vertical;
+    background: #17171d; color: #d8d8dc; border: 1px solid #34343e;
+    border-radius: 6px; padding: 6px 8px; font: inherit;
+  }
+  textarea.pinNote:focus { outline: none; border-color: #7aa2f7; }
+
+  /* The route: an ordered list of pins with its line drawn on the map. */
+  #routePanel .routeStop { cursor: default; }
+
+  /* Phone: the drawer becomes a bottom sheet (it would eat a phone's whole
+     width otherwise), the pin panel stops overflowing narrow viewports. */
+  @media (max-width: 640px) {
+    #guidesDrawer { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto;
+                    height: 56vh; border-radius: 12px 12px 8px 8px; }
+    #panel { left: 8px; right: 8px; max-width: none; }
+  }
+
   /* Search + category sidebar (Phase 3b). z-index: the .panel backdrop-filter
      creates a stacking context, so #searchResults' own z-index cannot escape
      the panel — without this, #catPanel (later sibling) paints over the
@@ -115,10 +137,24 @@
      an invisible panel is worse than an instant one. The accordion rows and
      the progress bars keep their transitions; they degrade to instant. */
   #guidesDrawer.hidden { display: none; }
-  #guidesHead { display: flex; align-items: center; justify-content: space-between; }
+  #guidesHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   #guidesTitle { font-size: 15px; font-weight: 600; color: #fff; }
   #guidesClose { padding: 2px 10px; }
   #guidesSub { color: #8a8a94; font-size: 12px; margin-top: -6px; }
+  #guidesDataBtns { display: flex; gap: 8px; margin-left: auto; }
+  #guidesDataBtns button { padding: 2px 8px; font-size: 11px; }
+  #guidesFilters { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8a8a94; }
+  #guidesFilters select {
+    background: #17171d; color: #d8d8dc; border: 1px solid #34343e;
+    border-radius: 6px; padding: 4px 6px; font: inherit; max-width: 130px;
+  }
+  #guidesFilters .fHideFound { flex-shrink: 0; }
+  #routePanel { max-height: 38vh; overflow-y: auto; }
+  #routeHead { display: flex; align-items: center; gap: 6px; color: #c2c2ca; margin-bottom: 4px; }
+  #routeHead button { margin-left: auto; font-size: 11px; padding: 2px 8px; }
+  #routeList .routeStop { display: flex; align-items: center; gap: 7px; padding: 2px 0; color: #d8d8dc; }
+  #routeList .routeStop .n { color: #7aa2f7; font-variant-numeric: tabular-nums; width: 18px; text-align: right; }
+  #routeList .routeStop button { margin-left: auto; font-size: 10px; padding: 1px 7px; }
   #guidesSearch {
     background: #17171d; color: #d8d8dc; border: 1px solid #34343e;
     border-radius: 6px; padding: 6px 9px; font: inherit;
@@ -199,13 +235,31 @@
   <div class="panel" id="guidesBtnPanel" hidden>
     <button id="guidesBtn" title="Browse the written guides">Guides</button>
   </div>
+  <div class="panel" id="routePanel" hidden>
+    <div id="routeHead">Route <span id="routeCount"></span><button id="routeClear" title="Clear the route">clear</button></div>
+    <div id="routeList"></div>
+  </div>
   <div id="guidesDrawer" class="hidden">
     <div id="guidesHead">
       <div id="guidesTitle">Guides</div>
+      <div id="guidesDataBtns">
+        <button id="foundExport" title="Download your found-marks as JSON">Export</button>
+        <button id="foundImportBtn" title="Load found-marks from a JSON file">Import</button>
+        <button id="foundReset" title="Clear every found mark (asks first)">Reset</button>
+        <input type="file" id="foundImport" accept="application/json,.json" hidden>
+      </div>
       <button id="guidesClose" title="Close (Esc)">&times;</button>
     </div>
     <div id="guidesSub"></div>
     <input id="guidesSearch" type="search" placeholder="Filter locations…" autocomplete="off">
+    <div id="guidesFilters">
+      <label class="fHideFound"><input type="checkbox" id="hideFound"> unfound only</label>
+      <select id="regionFilter" title="Filter by region"><option value="">All regions</option></select>
+      <select id="sortMode" title="Sort rows">
+        <option value="name">A→Z</option>
+        <option value="take">Take value ↓</option>
+      </select>
+    </div>
     <div id="guidesList"></div>
   </div>
   <div class="panel" id="catPanel">
@@ -342,7 +396,10 @@
   // Per the site's own URL template: most maps key {z}/{y}/{x}, some
   // (caribbean-sea) key {z}/{x}/{y}. The payload carries which (applyOverlay).
   let AXIS = 'yx';
-  const key = (set, z, x, y) => `${BASE}${set}/${z}/${AXIS === 'xy' ? `${x}/${y}` : `${y}/${x}`}.jpg`;
+  // Tile extension from the payload (default jpg; the bundler's --webp-tiles
+  // mode ships webp copies and writes tileExt: 'webp').
+  let TILE_EXT = 'jpg';
+  const key = (set, z, x, y) => `${BASE}${set}/${z}/${AXIS === 'xy' ? `${x}/${y}` : `${y}/${x}`}.${TILE_EXT}`;
 
   function getTile(set, z, x, y) {
     const k = key(set, z, x, y);
@@ -454,10 +511,29 @@
       ctx.restore();
     }
 
+    // The route: an ordered polyline UNDER the pins, numbered stop badges on
+    // top -- the plan-of-attack for a session, drawn on the map itself.
+    const stops = routeStops();
+    if (stops.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(122,162,247,.8)';
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      stops.forEach((p, i) => {
+        const px = (p.x - cx) * s + hw;
+        const py = (p.y - cy) * s + hh;
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Pins. Category checkboxes (sidebar) hide their pins here; the sprite
         // frame comes from FRAMES (catId -> frame, built once per map/sheet),
         // with the dot as the fallback when the sheet or that icon is missing.
-        if (elPins.checked && scale > 26) {
+        if (elPins.checked && s >= 20) {
           ctx.save();
           // Radius floor is 2.5px, not 1.5px: at z12 ~500 pins share the viewport
           // and a sub-pixel dot disappears into the tan/khaki map fill. The dark
@@ -468,7 +544,10 @@
           ctx.strokeStyle = 'rgba(18,14,8,.92)';
           ctx.fillStyle = 'rgba(255,214,120,.98)';
           for (const p of OVERLAY.points) {
-            if (hiddenCats.has(p.cat)) continue;
+            // Unticked (hidden) categories FADE to 18% instead of vanishing --
+            // context survives de-emphasis, and the map never whiplashes
+            // between empty and crowded.
+            const faded = hiddenCats.has(p.cat);
             // The guide-flight target draws LAST (on top of the crowd, pulsing
             // -- see the highlight block below), never as a crowd member.
             if (guideHighlight && p.id === guideHighlight.id) continue;
@@ -480,6 +559,7 @@
             // The found tracker: checked-off pins dim to ~30%, so progress
             // reads straight off the map next to the guides drawer's counters.
             if (foundPins.has(p.id)) ctx.globalAlpha = 0.3;
+            else if (faded) ctx.globalAlpha = 0.18;
             if (frame) {
               // Bottom-centre anchor: the sprite's tip is the pin's true
               // position, the way MapGenie places its 33x44 markers.
@@ -494,6 +574,44 @@
             ctx.globalAlpha = 1;
           }
           ctx.restore();
+        }
+
+        // Clusters: below the sprite threshold the pin field becomes count
+        // bubbles on a screen-space grid (lib/guide-utils.mjs clusterPins, the
+        // tested reference, mirrored inline). Each bubble carries its found
+        // ratio as a green underline, so tracker progress reads at clustering
+        // zoom too. Clicking a bubble zooms in (hit-tested in pinAt).
+        if (elPins.checked && s < 20) {
+          const bubbles = clusterPins(OVERLAY.points, (p) => [(p.x - cx) * s + hw, (p.y - cy) * s + hh],
+            { cell: 34, isFound: (p) => foundPins.has(p.id) });
+          for (const b of bubbles) {
+            const r = 14;
+            const allFound = b.found === b.count;
+            ctx.save();
+            ctx.globalAlpha = allFound ? 0.45 : 0.92;
+            ctx.fillStyle = 'rgba(18,18,22,.94)';
+            ctx.strokeStyle = allFound ? 'rgba(158,206,106,.7)' : 'rgba(122,162,247,.9)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(b.px, b.py, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = allFound ? 'rgba(158,206,106,.9)' : '#e8e8ee';
+            ctx.font = 'bold 11px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(b.count), b.px, b.py - 2);
+            if (b.found > 0 && !allFound) {
+              ctx.fillStyle = 'rgba(158,206,106,.95)';
+              ctx.fillRect(b.px - 12, b.py + 6, 24 * (b.found / b.count), 2.5);
+            }
+            ctx.restore();
+            b.wx = (b.px - hw) / s + cx;
+            b.wy = (b.py - hh) / s + cy;
+          }
+          lastClusters = bubbles;
+        } else {
+          lastClusters = [];
         }
 
         // The guide-flight highlight: the target pin ITSELF breathes -- drawn
@@ -540,6 +658,45 @@
             }
           }
           ctx.restore();
+        }
+
+        // Route stop badges: numbered, on top of everything, so the plan's
+        // order reads even where pins pile up.
+        if (stops.length) {
+          for (const [i, p] of stops.entries()) {
+            const bx = (p.x - cx) * s + hw;
+            const by = (p.y - cy) * s + hh;
+            ctx.save();
+            ctx.fillStyle = '#0f0f13';
+            ctx.strokeStyle = 'rgba(122,162,247,.95)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(bx, by, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#e8e8ee';
+            ctx.font = 'bold 10px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(i + 1), bx, by);
+            ctx.restore();
+          }
+        }
+
+        // Hover ping: a quick fading ring when a guide row is hovered -- the
+        // light version of the flight, for scanning without committing.
+        if (rowFlash) {
+          const age = performance.now() - rowFlash.t0;
+          if (age < 700) {
+            const a = 0.85 - (age / 700) * 0.65;
+            ctx.save();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = `rgba(122,162,247,${a})`;
+            ctx.beginPath();
+            ctx.arc((rowFlash.x - cx) * s + hw, (rowFlash.y - cy) * s + hh, 10 + (age / 700) * 8, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          } else rowFlash = null;
         }
   }
 
@@ -648,18 +805,68 @@
   // per game -- locationIds are the site's own stable pin ids). Found pins dim
   // on the map, so progress reads at a glance from both the drawer and the map.
   let foundPins = new Set();
+  let sessionFound = 0;
   function foundKey() { return OVERLAY ? `guides-found-${OVERLAY.game}` : null; }
   function loadFound() {
     try { foundPins = new Set(JSON.parse(localStorage.getItem(foundKey()) ?? '[]')); }
     catch { foundPins = new Set(); }
+    sessionFound = 0;
   }
   function saveFound() {
     try { localStorage.setItem(foundKey(), JSON.stringify([...foundPins])); } catch { /* private mode etc. */ }
   }
-  // The guide-flight target: pulsing ring (~1.8 s) then a steady ring until
-  // cleared, so the clicked row is findable in a crowded map.
+  // Personal notes and the route: same storage contract as the tracker.
+  let pinNotes = new Map();
+  let route = [];
+  function notesKey() { return OVERLAY ? `notes-${OVERLAY.game}` : null; }
+  function routeKey() { return OVERLAY ? `route-${OVERLAY.game}` : null; }
+  function loadPerGameData() {
+    loadFound();
+    try { pinNotes = new Map(Object.entries(JSON.parse(localStorage.getItem(notesKey()) ?? '{}'))); }
+    catch { pinNotes = new Map(); }
+    try { route = JSON.parse(localStorage.getItem(routeKey()) ?? '[]').filter((id) => Number.isFinite(id)); }
+    catch { route = []; }
+    renderRoute();
+  }
+  function saveNotes() {
+    try { localStorage.setItem(notesKey(), JSON.stringify(Object.fromEntries(pinNotes))); } catch {}
+  }
+  function saveRoute() {
+    try { localStorage.setItem(routeKey(), JSON.stringify(route)); } catch {}
+  }
+  // The guide-flight target: the pin itself breathes over a two-tone ring.
   let guideHighlight = null;
+  // A transient ping for hovering a guide row -- a lighter probe than flying.
+  let rowFlash = null;
+  // Cluster bubbles from the last low-zoom draw (pinAt's hit targets).
+  let lastClusters = [];
   function clearGuideHighlight() { guideHighlight = null; scheduleDraw(); }
+
+  // Screen-space pin clustering for the low-zoom bubble pass. Mirrors
+  // lib/guide-utils.mjs clusterPins (the tested reference); inline because the
+  // viewer ships standalone and cannot import under file://.
+  function clusterPins(points, proj, { cell = 36, isFound = () => false } = {}) {
+    const grid = new Map();
+    for (const p of points) {
+      const [px, py] = proj(p);
+      const k = `${Math.floor(px / cell)},${Math.floor(py / cell)}`;
+      let b = grid.get(k);
+      if (!b) {
+        b = { sx: 0, sy: 0, count: 0, found: 0 };
+        grid.set(k, b);
+      }
+      b.sx += px;
+      b.sy += py;
+      b.count += 1;
+      if (isFound(p)) b.found += 1;
+    }
+    return [...grid.values()].map((b) => ({ px: b.sx / b.count, py: b.sy / b.count, count: b.count, found: b.found }));
+  }
+
+  // The route's stops as payload points, in order.
+  function routeStops() {
+    return route.map((id) => OVERLAY.points.find((q) => q.id === id)).filter(Boolean);
+  }
 
   function loadGuides(game) {
     GUIDES = null;
@@ -670,10 +877,28 @@
     s.onload = () => {
       GUIDES = window.__GUIDES__ ?? null;
       loadFound();
+      populateRegionFilter();
       renderGuides();
     };
     s.onerror = () => renderGuides();
     document.head.appendChild(s);
+  }
+
+  // Drawer filters: unfound-only, region facet, row sort.
+  function drawerFilters() {
+    return {
+      hideFound: document.getElementById('hideFound').checked,
+      region: document.getElementById('regionFilter').value,
+      sort: document.getElementById('sortMode').value,
+    };
+  }
+
+  function populateRegionFilter() {
+    const sel = document.getElementById('regionFilter');
+    const regions = new Set();
+    for (const g of GUIDES?.guides ?? []) for (const r of g.rows) if (r.region) regions.add(r.region);
+    sel.innerHTML = '<option value="">All regions</option>'
+      + [...regions].sort().map((r) => `<option value="${r}">${r}</option>`).join('');
   }
 
   function findGuidePin(locationId) {
@@ -689,23 +914,50 @@
     cy = p.y;
     zoom = Math.max(zoom, Z_MAX - 2);
     guideHighlight = { x: p.x, y: p.y, id: p.id, t0: performance.now() };
+    // Deep-link write-back: the hash carries the pin, so a flight is
+    // bookmarkable/shareable (replaceState -- no hashchange reload loop).
+    if (OVERLAY?.key) history.replaceState(null, '', `#map=${OVERLAY.key}&pin=${p.id}`);
     scheduleDraw();
     showPin(p);
   }
 
+  // A row's top take value in dollars ("$5,000 - $15,000" -> 15000) -- the
+  // sort key and the remaining-haul sum. Mirrors lib/guide-utils.mjs
+  // rowTakeValue (the tested reference); inline because the viewer ships
+  // standalone and cannot import under file://.
+  function rowTakeValue(info) {
+    for (const e of info ?? []) {
+      if (!/take value|haul|payout/i.test(e.label ?? '')) continue;
+      for (const v of e.values) {
+        const numbers = [...String(v).matchAll(/\$?([\d,]+(?:\.\d+)?)/g)]
+          .map((m) => Number(m[1].replace(/,/g, '')))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (numbers.length) return Math.max(...numbers);
+      }
+    }
+    return null;
+  }
+
   function guidesMatching(query) {
     if (!GUIDES) return [];
+    const { hideFound, region, sort } = drawerFilters();
     const q = query.trim().toLowerCase();
-    if (!q) return GUIDES.guides;
-    return GUIDES.guides
-      .map((g) => {
-        const rows = g.rows.filter((r) =>
-          r.title.toLowerCase().includes(q)
-          || (r.region ?? '').toLowerCase().includes(q)
-          || r.info.some((e) => e.values.some((v) => v.toLowerCase().includes(q))));
-        return rows.length ? { ...g, rows } : null;
-      })
-      .filter(Boolean);
+    const out = [];
+    for (const g of GUIDES.guides) {
+      let rows = g.rows;
+      if (q) rows = rows.filter((r) =>
+        r.title.toLowerCase().includes(q)
+        || (r.region ?? '').toLowerCase().includes(q)
+        || r.info.some((e) => e.values.some((v) => v.toLowerCase().includes(q))));
+      if (hideFound) rows = rows.filter((r) => r.locationId == null || !foundPins.has(r.locationId));
+      if (region) rows = rows.filter((r) => r.region === region);
+      if (!rows.length) continue;
+      rows = [...rows];
+      if (sort === 'take') rows.sort((a, b) => (rowTakeValue(b.info) ?? -1) - (rowTakeValue(a.info) ?? -1));
+      else if (sort === 'name') rows.sort((a, b) => a.title.localeCompare(b.title));
+      out.push({ ...g, rows });
+    }
+    return out;
   }
 
   function infoTags(entry) {
@@ -791,6 +1043,13 @@
         t.className = 'rTitle';
         t.textContent = r.title;
         line1.append(cb, t);
+        // Hover pings the row's pin on the map -- a lighter probe than the
+        // full flight, for scanning a guide at a glance.
+        row.addEventListener('mouseenter', () => {
+          const pin = r.locationId != null ? findGuidePin(r.locationId) : null;
+          if (pin) { rowFlash = { x: pin.x, y: pin.y, t0: performance.now() }; scheduleDraw(); }
+        });
+        row.addEventListener('mouseleave', () => { rowFlash = null; scheduleDraw(); });
         if (r.region) {
           const region = document.createElement('span');
           region.className = 'rRegion';
@@ -822,15 +1081,24 @@
     updateGuideProgress();
   }
 
-  // Per-guide "found" counters, bars and the drawer's total line. Called on
-  // load, on filter, and on every toggle.
+  // Per-guide "found" counters, bars and the drawer's total line, plus the
+  // remaining-haul stat (the sum of top take values across UNFOUND rows) and
+  // the session tally. Called on load, on filter, and on every toggle.
   function updateGuideProgress() {
     if (!GUIDES) return;
     const total = GUIDES.guides.reduce((n, g) => n + g.rows.length, 0);
     const found = GUIDES.guides.reduce((n, g) => n
       + g.rows.filter((r) => r.locationId != null && foundPins.has(r.locationId)).length, 0);
+    let haul = 0;
+    for (const g of GUIDES.guides) for (const r of g.rows) {
+      if (r.locationId != null && foundPins.has(r.locationId)) continue;
+      const v = rowTakeValue(r.info);
+      if (v) haul += v;
+    }
     document.getElementById('guidesSub').textContent =
-      `${GUIDES.guides.length} guides · ${found.toLocaleString()}/${total.toLocaleString()} found`;
+      `${GUIDES.guides.length} guides · ${found.toLocaleString()}/${total.toLocaleString()} found`
+      + (sessionFound ? ` · +${sessionFound} this session` : '')
+      + (haul ? ` · $${Math.round(haul).toLocaleString('en-US')} remaining haul` : '');
     for (const group of document.querySelectorAll('.guideGroup[data-slug]')) {
       const g = GUIDES.guides.find((x) => x.slug === group.dataset.slug);
       if (!g) continue;
@@ -841,6 +1109,56 @@
     }
   }
 
+  // Export/import: the tracker state as a JSON file, so hundreds of ticks
+  // survive browser data wipes and can move between machines.
+  document.getElementById('foundExport').onclick = () => {
+    const blob = new Blob([JSON.stringify({ game: OVERLAY?.game, found: [...foundPins] }, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `found-${OVERLAY?.game ?? 'map'}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  document.getElementById('foundImportBtn').onclick = () => document.getElementById('foundImport').click();
+  document.getElementById('foundImport').onchange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result));
+        const ids = Array.isArray(data) ? data : data.found;
+        if (!Array.isArray(ids)) throw new Error('expected an array of pin ids');
+        foundPins = new Set(ids.filter((n) => Number.isFinite(n)));
+        saveFound();
+        sessionFound = 0;
+        renderGuides();
+        updateGuideProgress();
+        scheduleDraw();
+      } catch (err) {
+        alert(`Import failed: ${err.message}`);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = ''; // allow re-importing the same file
+  };
+  // Reset: destructive, so it names its target and asks. Declining does
+  // nothing; confirming clears every mark for this game.
+  document.getElementById('foundReset').onclick = () => {
+    const n = foundPins.size;
+    if (!n) return;
+    if (!confirm(`Reset found progress? ${n} mark${n === 1 ? '' : 's'} will be cleared. This cannot be undone.`)) return;
+    foundPins.clear();
+    sessionFound = 0;
+    saveFound();
+    renderGuides();
+    updateGuideProgress();
+    scheduleDraw();
+  };
+  document.getElementById('hideFound').onchange = renderGuides;
+  document.getElementById('regionFilter').onchange = renderGuides;
+  document.getElementById('sortMode').onchange = renderGuides;
+
   function openGuides() { guidesDrawer.classList.remove('hidden'); renderGuides(); }
   function closeGuides() { guidesDrawer.classList.add('hidden'); }
   document.getElementById('guidesBtn').onclick = openGuides;
@@ -850,6 +1168,37 @@
     if (e.key === 'Escape' && !guidesDrawer.classList.contains('hidden')) closeGuides();
     if (e.key === 'Escape' && guideHighlight) clearGuideHighlight();
   });
+
+  function renderRoute() {
+    const panel = document.getElementById('routePanel');
+    panel.hidden = route.length === 0;
+    if (!route.length) return;
+    document.getElementById('routeCount').textContent = `(${route.length})`;
+    const list = document.getElementById('routeList');
+    list.textContent = '';
+    route.forEach((id, i) => {
+      const p = OVERLAY?.points.find((q) => q.id === id);
+      const stop = document.createElement('div');
+      stop.className = 'routeStop';
+      const n = document.createElement('span');
+      n.className = 'n';
+      n.textContent = `${i + 1}.`;
+      const t = document.createElement('span');
+      t.textContent = p ? p.title : `pin ${id}`;
+      const x = document.createElement('button');
+      x.textContent = '✕';
+      x.title = 'Remove this stop';
+      x.onclick = () => { route.splice(i, 1); saveRoute(); renderRoute(); scheduleDraw(); };
+      stop.append(n, t, x);
+      list.append(stop);
+    });
+  }
+  document.getElementById('routeClear').onclick = () => {
+    route = [];
+    saveRoute();
+    renderRoute();
+    scheduleDraw();
+  };
 
   // Show/hide every category at once; flips the checkboxes to match.
   function setAllCats(show) {
@@ -1006,7 +1355,61 @@
   function showPin(p) {
     document.getElementById('panelTitle').textContent = p.title || 'Untitled';
     const body = document.getElementById('panelBody');
+    // Stale per-pin widgets from the previous pin must go -- the panel is
+    // reused across clicks, not rebuilt.
+    document.querySelectorAll('.pinActions, .pinNoteWrap').forEach((el) => el.remove());
     body.textContent = p.desc || 'No description.';
+    // The tracker, from the map side: a Found toggle on every pin panel, so
+    // map-first users never need the drawer to tick a location.
+    if (Number.isFinite(p.id)) {
+      const actions = document.createElement('div');
+      actions.className = 'pinActions';
+      const found = document.createElement('label');
+      found.className = 'pinFound';
+      const fcb = document.createElement('input');
+      fcb.type = 'checkbox';
+      fcb.checked = foundPins.has(p.id);
+      fcb.onchange = () => {
+        if (fcb.checked) { foundPins.add(p.id); sessionFound += 1; }
+        else { foundPins.delete(p.id); sessionFound = Math.max(0, sessionFound - 1); }
+        saveFound();
+        updateGuideProgress();
+        scheduleDraw();
+      };
+      found.append(fcb, ' Found');
+      const addToRoute = document.createElement('button');
+      addToRoute.textContent = route.includes(p.id) ? 'Remove from route' : 'Add to route';
+      addToRoute.onclick = () => {
+        const at = route.indexOf(p.id);
+        if (at >= 0) route.splice(at, 1);
+        else route.push(p.id);
+        saveRoute();
+        renderRoute();
+        addToRoute.textContent = route.includes(p.id) ? 'Remove from route' : 'Add to route';
+        scheduleDraw();
+      };
+      actions.append(found, addToRoute);
+      body.before(actions);
+    }
+    // Personal notes: autosaved per pin (localStorage, keyed by pin id), so
+    // "cleared, 2nd visit pending" survives reloads.
+    const noteWrap = document.createElement('div');
+    noteWrap.className = 'pinNoteWrap';
+    const note = document.createElement('textarea');
+    note.className = 'pinNote';
+    note.placeholder = 'Your note… (autosaves)';
+    note.value = pinNotes.get(String(p.id)) ?? '';
+    let noteTimer = null;
+    note.oninput = () => {
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => {
+        if (note.value.trim()) pinNotes.set(String(p.id), note.value);
+        else pinNotes.delete(String(p.id));
+        saveNotes();
+      }, 400);
+    };
+    noteWrap.append(note);
+    body.after(noteWrap);
     const old = body.querySelector('img');
     if (old) old.remove();
     if (p.img) {
@@ -1226,12 +1629,13 @@
       ? `loading ${inFlight}… &middot; <span class="err">${viewMissing} absent</span>`
       : `${drawn} tiles &middot; z${z} &middot; <span class="err">${viewMissing} absent</span>`;
     if (html !== lastStat) { statTiles.innerHTML = html; lastStat = html; }
-    // Keep drawing while tiles are in flight OR a guide-flight highlight
-    // lives (the target pin breathes continuously until cleared). The pulse
-    // cannot chain through scheduleDraw() from inside drawOverlay -- `frame`
-    // still holds this very frame's id there, so the !frame gate would no-op
-    // it and the ring would render exactly one frame.
-    if (inFlight > 0 || guideHighlight) frame = requestAnimationFrame(draw);
+    // Keep drawing while tiles are in flight, a guide-flight highlight lives
+    // (the target pin breathes), or a hover ping fades. The pulse cannot
+    // chain through scheduleDraw() from inside drawOverlay -- `frame` still
+    // holds this very frame's id there, so the !frame gate would no-op it and
+    // the ring would render exactly one frame.
+    const flashAlive = rowFlash && performance.now() - rowFlash.t0 < 700;
+    if (inFlight > 0 || guideHighlight || flashAlive) frame = requestAnimationFrame(draw);
     else frame = null;
   }
 
@@ -1292,17 +1696,31 @@
     cv.addEventListener('pointerup', endDrag);
     cv.addEventListener('pointercancel', endDrag);
 
+    // Fast wheel bursts (a spun wheel, a trackpad fling) fire dozens of
+    // events per frame; applying each live made zoom stutter at the cluster
+    // boundary and piled anchor drift. Coalesce: accumulate deltas, apply
+    // once per animation frame with the last cursor position.
+    let wheelPending = 0, wheelClient = null, wheelFrame = 0;
+    const applyWheel = () => {
+      wheelFrame = 0;
+      if (!wheelPending || !wheelClient) return;
+      // Hold the point under the cursor fixed. The TRUE fractional zoom for
+      // both scales: rounding each end independently made s0/s1 jump at every
+      // .5 boundary and drifted the anchor by up to 124 px per notch.
+      const s0 = pxPerUnit();
+      zoom = Math.max(fitZoom(), Math.min(Z_UI_MAX, zoom - wheelPending * 0.0022));
+      const s1 = pxPerUnit();
+      cx += (wheelClient.x - W / 2) / s0 - (wheelClient.x - W / 2) / s1;
+      cy += (wheelClient.y - H / 2) / s0 - (wheelClient.y - H / 2) / s1;
+      wheelPending = 0;
+      wheelClient = null;
+      scheduleDraw();
+    };
     cv.addEventListener('wheel', (e) => {
       e.preventDefault();
-      // Hold the point under the cursor fixed. Use the TRUE fractional zoom for
-      // both scales: rounding each end independently made s0/s1 jump at every .5
-      // boundary and drifted the anchor by up to 124 px per notch.
-      const s0 = pxPerUnit();
-      zoom = Math.max(fitZoom(), Math.min(Z_UI_MAX, zoom - e.deltaY * 0.0022));
-      const s1 = pxPerUnit();
-      cx += (e.clientX - W / 2) / s0 - (e.clientX - W / 2) / s1;
-      cy += (e.clientY - H / 2) / s0 - (e.clientY - H / 2) / s1;
-      scheduleDraw();
+      wheelPending += e.deltaY;
+      wheelClient = { x: e.clientX, y: e.clientY };
+      if (!wheelFrame) wheelFrame = requestAnimationFrame(applyWheel);
     }, { passive: false });
 
     cv.addEventListener('dblclick', (e) => {
@@ -1349,6 +1767,22 @@
   // (selection) and the hover handler (cursor).
   function pinAt(clientX, clientY) {
     if (!ready || !OVERLAY || !elPins.checked) return null;
+    // Clusters first: at clustering zoom the bubbles are the interactive
+    // things -- clicking one zooms INTO its area (the pins separate as you
+    // get closer).
+    if (lastClusters.length) {
+      let bc = null, bd = Infinity;
+      for (const b of lastClusters) {
+        const d = Math.hypot(b.px - clientX, b.py - clientY);
+        if (d <= 20 && d < bd) { bd = d; bc = b; }
+      }
+      if (bc) {
+        cx = bc.wx; cy = bc.wy;
+        zoom = Math.min(Z_UI_MAX, Math.max(zoom + 1.5, 13));
+        scheduleDraw();
+        return null; // consumed: no pin opens
+      }
+    }
     const s = TILE * Math.pow(2, zoom - Z_MAX);
     let best = null, bestD = Infinity;
     for (const p of OVERLAY.points) {
@@ -1456,7 +1890,11 @@
       const input = document.createElement('input');
       input.type = 'checkbox';
       input.id = 'lyrNight';
-      input.checked = false; // Day by default, the site's own landing style
+      // Auto-night: the site's landing style is Day, but a map opened at
+      // night should open dark. Only the INITIAL state follows the clock --
+      // after that the checkbox is the user's, always.
+      const h = new Date().getHours();
+      input.checked = h >= 19 || h < 7;
       input.onchange = scheduleDraw;
       const label = document.createElement('label');
       label.append(input, ' Night map');
@@ -1512,6 +1950,7 @@
       // 256 is the MapGenie platform tile size; the payload carries no tile-size
       // key (see build-viewer-data.mjs), so the platform constant is the default.
       TILE = d.tileSize ?? 256;
+      TILE_EXT = d.tileExt ?? 'jpg';
       buildLayerToggles(d);
 
       OVERLAY = { legend: [], points: [], ...d };
@@ -1525,12 +1964,20 @@
         ['guides sidebar', buildCategorySidebar],
         ['marker icons', () => { rebuildFrames(); loadMarkers(d.markers); }],
         ['guides browser', () => loadGuides(d.game)],
+        ['per-game data', loadPerGameData],
         ['first view', initView],
       ]) {
         try { fn(); } catch (e) {
           const el = document.getElementById('stat');
           el.insertAdjacentHTML('beforeend', ` · <span class="err">${name}: ${String(e && e.message || e).slice(0, 120)}</span>`);
         }
+      }
+
+      // Deep link: #map=<key>&pin=<id> flies to the pin once the payload is up.
+      const deepPin = getHashState().pin;
+      if (deepPin != null) {
+        const p = OVERLAY.points.find((q) => q.id === deepPin);
+        if (p) showGuidePin(p);
       }
       const n = document.getElementById('legendList').children.length;
       const p = OVERLAY.points.length;
@@ -1560,12 +2007,15 @@
       );
     }
 
-    // WHICH map: read from #map=<game>/<map> hash (Phase 4). Falls back to DEFAULT_MAP.
-    function getMapKeyFromHash() {
+    // WHICH map: read from #map=<game>/<map> hash (Phase 4), with an optional
+    // &pin=<id> deep link (guides fly-to writes it back via replaceState).
+    // Falls back to DEFAULT_MAP.
+    function getHashState() {
       const h = location.hash.slice(1);
-      const m = /^map=([a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*)$/.exec(h);
-      return m ? m[1] : DEFAULT_MAP;
+      const m = /^map=([a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*)(?:&pin=(\d+))?$/.exec(h);
+      return m ? { key: m[1], pin: m[2] ? Number(m[2]) : null } : { key: DEFAULT_MAP, pin: null };
     }
+    function getMapKeyFromHash() { return getHashState().key; }
 
     // Initialize the map switcher dropdown from maps-index.json
     async function initMapSwitcher() {
@@ -1632,12 +2082,25 @@
       location.hash = `map=${newKey}`;
     });
 
-    // Listen for hash changes (back/forward, direct links)
+    // Listen for hash changes (back/forward, direct links). A same-map hash
+    // change (only the pin id moved) FLIES to the pin instead of reloading the
+    // whole payload -- deep links stay cheap.
     window.addEventListener('hashchange', () => {
-      const newKey = getMapKeyFromHash();
-      document.getElementById('mapSelect').value = newKey;
-      loadMap(newKey);
+      const st = getHashState();
+      document.getElementById('mapSelect').value = st.key;
+      if (st.key === (OVERLAY?.key ?? '') && st.pin != null) {
+        const p = OVERLAY.points.find((q) => q.id === st.pin);
+        if (p) { showGuidePin(p); return; }
+      }
+      loadMap(st.key);
     });
+
+    // The bundle's PWA wrapper: manifest + service worker are bundle-only
+    // files, useful only over HTTP(S) (file:// pages cannot register SWs) --
+    // the guard keeps the disk-open path untouched.
+    if (/^https?:$/.test(location.protocol) && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
 
     // Initial load from hash
     loadMap(getMapKeyFromHash());

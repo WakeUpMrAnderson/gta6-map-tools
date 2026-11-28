@@ -14,8 +14,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { assembleBundle, rewriteViewerIndex, VIEWER_REWRITES } from '../src/lib/bundle.mjs';
 
-// The smallest viewer shell that carries all three literals the rewrite targets.
-const FAKE_INDEX = `<html><a href="hub.html" class="btn" title="Open Map Hub">← Hub</a><script>
+// The smallest viewer shell that carries all the literals the rewrites and
+// injections target.
+const FAKE_INDEX = `<html><head></head><div class="panel" id="hubPanel">
+    <a href="hub.html" class="btn" title="Open Map Hub">← Hub</a>
+  </div><script>
   const DEFAULT_MAP = 'hollow-knight/hallownest';
   select.innerHTML = \`<option value="\${DEFAULT_MAP}">Hallownest</option>\`;
 </script></html>`;
@@ -117,6 +120,17 @@ test('assembleBundle: ships viewer runtime files only, nothing else', async () =
   const guidesJs = fs.readFileSync(path.join(dest, 'viewer/guides/fixture-game.js'), 'utf8');
   assert.ok(guidesJs.startsWith('window.__GUIDES__ = '));
   assert.ok(guidesJs.includes('"banks"'));
+
+  // PWA wrapper: manifest + cache-first service worker, wired into the shell.
+  const pwaDest = path.join(root, 'bundle-pwa');
+  await assembleBundle({
+    maps, viewerIndex: path.join(root, 'viewer-index.html'), archiveRoot: root, dest: pwaDest, pwa: true,
+  });
+  const pwaManifest = JSON.parse(fs.readFileSync(path.join(pwaDest, 'manifest.webmanifest'), 'utf8'));
+  assert.equal(pwaManifest.start_url, './viewer/index.html');
+  const sw = fs.readFileSync(path.join(pwaDest, 'sw.js'), 'utf8');
+  assert.ok(sw.includes('cache.put'));
+  assert.ok(fs.readFileSync(path.join(pwaDest, 'viewer/index.html'), 'utf8').includes('manifest.webmanifest'));
 
   // Provenance: the manifest names the game, counts and sizes.
   const manifest = JSON.parse(fs.readFileSync(path.join(dest, 'bundle-manifest.json'), 'utf8'));
