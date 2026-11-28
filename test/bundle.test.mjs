@@ -14,8 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { assembleBundle, rewriteViewerIndex, VIEWER_REWRITES } from '../src/lib/bundle.mjs';
 
-// The smallest viewer shell that carries both literals the rewrite targets.
-const FAKE_INDEX = `<html><script>
+// The smallest viewer shell that carries all three literals the rewrite targets.
+const FAKE_INDEX = `<html><a href="hub.html" class="btn" title="Open Map Hub">← Hub</a><script>
   const DEFAULT_MAP = 'hollow-knight/hallownest';
   select.innerHTML = \`<option value="\${DEFAULT_MAP}">Hallownest</option>\`;
 </script></html>`;
@@ -53,6 +53,7 @@ test('rewriteViewerIndex: both literals rewrite; a missing literal is a hard err
   assert.ok(out.includes(`const DEFAULT_MAP = 'fixture-game/fixture-map';`));
   assert.ok(!out.includes('hollow-knight/hallownest'));
   assert.ok(out.includes('>Fixture Map</option>'));
+  assert.ok(!out.includes('hub.html')); // the bundle has no hub: the link is stripped
   // Stripping either literal must refuse -- the rewrite is verified, not best-effort.
   assert.throws(() => rewriteViewerIndex(FAKE_INDEX.replace('Hallownest', 'Other'), 'g/m', 'T'), /literal not found/);
   assert.throws(() => rewriteViewerIndex(FAKE_INDEX.replace('DEFAULT_MAP', 'OTHER'), 'g/m', 'T'), /literal not found/);

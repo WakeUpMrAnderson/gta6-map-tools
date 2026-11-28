@@ -813,15 +813,19 @@
         // BUILD TIME (payload layers[].real) and consulted as a Set lookup, so
         // this loop never touches the network; the legacy probe (isVoidTile,
         // above) covers payloads predating that field.
+        let bottomLi = -1; // the FIRST VISIBLE layer paints unconditionally -- a
+        // style switch (Day/Night) can leave a higher-index layer alone on
+        // screen, and "li > 0" would wrongly void-skip its edge tiles into holes.
         for (let li = 0; li < LAYERS.length; li++) {
           const layer = LAYERS[li];
-          if (!layer.input.checked) continue;
+          if (layer.visible ? !layer.visible() : !layer.input.checked) continue;
+          if (bottomLi < 0) bottomLi = li;
           for (let y = y0; y <= y1; y++) {
             for (let x = x0; x <= x1; x++) {
               // Build-time classification: upper-layer void tiles are skipped
               // WITHOUT loading them -- one Set probe replaces a blocking HEAD
               // per new tile, which is what made pan/zoom stutter on this map.
-              if (li > 0 && layer.real && !layer.real.has(`${zf}/${x}/${y}`)) {
+              if (li > bottomLi && layer.real && !layer.real.has(`${zf}/${x}/${y}`)) {
                 skippedVoid++;
                 continue;
               }
@@ -833,7 +837,7 @@
                 continue;
               }
               // Legacy payloads only: no layers[].real, so probe on demand.
-              if (li > 0 && !layer.real && isVoidTile(img)) { skippedVoid++; continue; }
+              if (li > bottomLi && !layer.real && isVoidTile(img)) { skippedVoid++; continue; }
               const [px, py] = tileOrigin(zf, x, y);
               ctx.drawImage(img, px, py, scale + 1, scale + 1);
               drawn++;
@@ -1065,6 +1069,31 @@
     const src = (d.layers && d.layers.length)
       ? d.layers
       : (d.tileSets || []).map((key) => ({ key, label: key }));
+    // The GTA 6 map's two sets are one STYLE, not two stacked overlays: the
+    // site presents Day/Night as a switch, and with both checkboxes on the
+    // second set simply painted over the first. A Day/Night pair therefore
+    // renders as ONE checkbox ("Night map" -- unchecked shows Day) driving
+    // both layers through opposite visibility predicates.
+    const isDayNightPair = src.length === 2
+      && /^day/i.test(src[0].label || src[0].key)
+      && /^night/i.test(src[1].label || src[1].key);
+    if (isDayNightPair) {
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.id = 'lyrNight';
+      input.checked = false; // Day by default, the site's own landing style
+      input.onchange = scheduleDraw;
+      const label = document.createElement('label');
+      label.append(input, ' Night map');
+      box.appendChild(label);
+      LAYERS = src.map((l, i) => ({
+        key: l.key,
+        input,
+        visible: i === 1 ? () => input.checked : () => !input.checked,
+        real: Array.isArray(l.real) ? new Set(l.real) : null,
+      }));
+      return;
+    }
     LAYERS = src.map((l, i) => {
       const id = 'lyrLayer' + i;
       const input = document.createElement('input');
@@ -1112,11 +1141,21 @@
 
       OVERLAY = { legend: [], points: [], ...d };
       ready = true;                // unblocks initView()/scheduleDraw()/draw()
-      buildLegend();
-      buildCategorySidebar();      // populates CATS (pins draw as dots until
-      rebuildFrames();             //  markers.json lands and re-runs this)
-      loadMarkers(d.markers);
-      initView();
+      // A throw in any of these used to die silently BETWEEN build steps: the
+      // map drew, the layer toggles existed, but the guides sidebar and the
+      // marker sprites never appeared and nothing said why. Each step now
+      // reports its own failure into the status line instead.
+      for (const [name, fn] of [
+        ['legend', buildLegend],
+        ['guides sidebar', buildCategorySidebar],
+        ['marker icons', () => { rebuildFrames(); loadMarkers(d.markers); }],
+        ['first view', initView],
+      ]) {
+        try { fn(); } catch (e) {
+          const el = document.getElementById('stat');
+          el.insertAdjacentHTML('beforeend', ` · <span class="err">${name}: ${String(e && e.message || e).slice(0, 120)}</span>`);
+        }
+      }
       const n = document.getElementById('legendList').children.length;
       const p = OVERLAY.points.length;
       if (n || p) {

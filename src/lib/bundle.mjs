@@ -21,6 +21,8 @@ export const VIEWER_REWRITES = (defaultKey, title) => ([
   [`const DEFAULT_MAP = 'hollow-knight/hallownest';`, `const DEFAULT_MAP = '${defaultKey}';`],
   [`<option value="\${DEFAULT_MAP}">Hallownest</option>`,
    `<option value="\${DEFAULT_MAP}">${title}</option>`],
+  // The bundle has no hub: the back-link would 404 its whole life.
+  [`<a href="hub.html" class="btn" title="Open Map Hub">← Hub</a>`, ``],
 ]);
 
 /**
