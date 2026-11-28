@@ -97,6 +97,75 @@
                      text-overflow: ellipsis; white-space: nowrap; }
   .catRow .catName:hover { color: #fff; }
   .catRow .catCount { color: #6e6e78; font-variant-numeric: tabular-nums; }
+
+  /* ---- Guides browser --------------------------------------------------
+     The written per-category guides, scraped into structured data and
+     presented entirely in this viewer's own design language: the same Tokyo
+     Night surfaces as every other panel -- no upstream purple, no borrowed
+     table. Rows carry their map pin id, so each row flies to its pin. */
+  #guidesBtnPanel button { width: 100%; text-align: left; }
+  #guidesBtnPanel .gBadge { color: #7aa2f7; float: right; }
+  #guidesDrawer {
+    position: fixed; top: 12px; bottom: 12px; left: 12px; width: 440px; z-index: 45;
+    background: #0f0f13; border: 1px solid #2c2c34; border-radius: 10px;
+    display: flex; flex-direction: column; padding: 12px; gap: 10px;
+  }
+  /* No entry animation: a CSS animation frozen at its first frame (a
+     suspended/backgrounded renderer) leaves the whole drawer at opacity 0 --
+     an invisible panel is worse than an instant one. The accordion rows and
+     the progress bars keep their transitions; they degrade to instant. */
+  #guidesDrawer.hidden { display: none; }
+  #guidesHead { display: flex; align-items: center; justify-content: space-between; }
+  #guidesTitle { font-size: 15px; font-weight: 600; color: #fff; }
+  #guidesClose { padding: 2px 10px; }
+  #guidesSub { color: #8a8a94; font-size: 12px; margin-top: -6px; }
+  #guidesSearch {
+    background: #17171d; color: #d8d8dc; border: 1px solid #34343e;
+    border-radius: 6px; padding: 6px 9px; font: inherit;
+  }
+  #guidesSearch:focus { outline: none; border-color: #7aa2f7; }
+  #guidesList { overflow-y: auto; flex: 1; min-height: 0; padding-right: 2px; }
+  .guideGroup { border: 1px solid #23232b; border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+  .guideHead {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%;
+    background: none; border: none; text-align: left; padding: 9px 12px; cursor: pointer;
+    transition: background 150ms ease-out;
+  }
+  .guideHead:hover { background: #1c1c24; }
+  .guideHead[aria-expanded="true"] { background: #1c1c24; box-shadow: inset 2px 0 0 #7aa2f7; }
+  .guideHead .gTitle { color: #d8d8dc; font-weight: 600; flex: 1; overflow: hidden;
+                       text-overflow: ellipsis; white-space: nowrap; }
+  .guideHead .gCount { color: #6e6e78; font-variant-numeric: tabular-nums; font-size: 12px;
+                       flex-shrink: 0; width: 82px; text-align: right; white-space: nowrap; }
+  .guideRows {
+    display: grid; grid-template-rows: 0fr; opacity: 0;
+    border-top: 1px solid #23232b;
+    transition: grid-template-rows 220ms ease-out, opacity 200ms ease-out;
+  }
+  .guideRows.open { grid-template-rows: 1fr; opacity: 1; }
+  @media (prefers-reduced-motion: reduce) { .guideRows { transition: none; } }
+  .guideRowsInner { overflow: hidden; min-height: 0; }
+  .guideRow { padding: 9px 12px; border-bottom: 1px solid #1c1c24; }
+  .guideRow:last-child { border-bottom: none; }
+  .guideRow .rTitle { color: #e8e8ee; font-weight: 500; }
+  .guideRow .rLine1 { display: flex; align-items: center; gap: 7px; }
+  .guideRow .foundCb { flex-shrink: 0; }
+  .gBar { width: 64px; height: 3px; background: #23232b; border-radius: 2px; overflow: hidden; flex-shrink: 0; }
+  .gBar > span { display: block; height: 100%; background: #9ece6a; transition: width 220ms ease-out; }
+  .guideRow .rRegion {
+    color: #7aa2f7; font-size: 11px; border: 1px solid #2c3a5c;
+    border-radius: 4px; padding: 1px 7px; margin-left: 8px; vertical-align: 1px;
+  }
+  .guideRow .rInfo { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+  .tag { font-size: 11px; color: #a8a8b2; background: #1a1a21; border: 1px solid #2c2c34;
+         border-radius: 4px; padding: 1px 7px; }
+  .tag.sec-High { color: #f7768e; border-color: #4a2c34; }
+  .tag.sec-Medium { color: #e0af68; border-color: #4a3c2c; }
+  .tag.sec-Low { color: #9ece6a; border-color: #2c4a2c; }
+  .tag.money { color: #7aa2f7; font-variant-numeric: tabular-nums; }
+  .rShow { margin-top: 7px; font-size: 11px; padding: 3px 9px; display: block; width: 100%; }
+  .rShow:disabled { opacity: .38; cursor: default; }
+  .guideEmpty { color: #6e6e78; padding: 12px; }
 </style>
 </head>
 <body>
@@ -126,6 +195,18 @@
   <div class="panel" id="searchPanel">
     <input id="searchInput" type="search" placeholder="Search pins…" autocomplete="off">
     <div id="searchResults"></div>
+  </div>
+  <div class="panel" id="guidesBtnPanel" hidden>
+    <button id="guidesBtn" title="Browse the written guides">Guides</button>
+  </div>
+  <div id="guidesDrawer" class="hidden">
+    <div id="guidesHead">
+      <div id="guidesTitle">Guides</div>
+      <button id="guidesClose" title="Close (Esc)">&times;</button>
+    </div>
+    <div id="guidesSub"></div>
+    <input id="guidesSearch" type="search" placeholder="Filter locations…" autocomplete="off">
+    <div id="guidesList"></div>
   </div>
   <div class="panel" id="catPanel">
     <div class="legendTitle">Categories</div>
@@ -388,11 +469,17 @@
           ctx.fillStyle = 'rgba(255,214,120,.98)';
           for (const p of OVERLAY.points) {
             if (hiddenCats.has(p.cat)) continue;
+            // The guide-flight target draws LAST (on top of the crowd, pulsing
+            // -- see the highlight block below), never as a crowd member.
+            if (guideHighlight && p.id === guideHighlight.id) continue;
             const px = (p.x - cx) * s + hw;
             const py = (p.y - cy) * s + hh;
             // Margin widened for sprite pins (33x44 for Hallownest).
             if (px < -40 || py < -50 || px > W + 40 || py > H + 50) continue;
             const frame = SPRITE && FRAMES.get(p.cat);
+            // The found tracker: checked-off pins dim to ~30%, so progress
+            // reads straight off the map next to the guides drawer's counters.
+            if (foundPins.has(p.id)) ctx.globalAlpha = 0.3;
             if (frame) {
               // Bottom-centre anchor: the sprite's tip is the pin's true
               // position, the way MapGenie places its 33x44 markers.
@@ -401,6 +488,53 @@
             } else {
               ctx.beginPath();
               ctx.arc(px, py, rad, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+          }
+          ctx.restore();
+        }
+
+        // The guide-flight highlight: the target pin ITSELF breathes -- drawn
+        // last, scaled 1.0->1.3 on a ~0.9 s sine, full opacity even if found --
+        // over a two-tone ring. Lives until cleared (drag, another flight,
+        // Esc, pin click); the redraw chain runs from draw()'s tail while the
+        // highlight exists.
+        if (guideHighlight) {
+          const hx = (guideHighlight.x - cx) * s + hw;
+          const hy = (guideHighlight.y - cy) * s + hh;
+          const age = performance.now() - guideHighlight.t0;
+          const phase = (age % 880) / 880;
+          const k = 1 + 0.3 * (0.5 + 0.5 * Math.sin(phase * Math.PI * 2));
+          ctx.save();
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(122,162,247,.9)';
+          ctx.beginPath();
+          ctx.arc(hx, hy, 22, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(248,120,142,.8)';
+          ctx.beginPath();
+          ctx.arc(hx, hy, 10, 0, Math.PI * 2);
+          ctx.stroke();
+          // The pin, on top, breathing: full sprite scale-pulse anchored
+          // bottom-centre (dot fallback pulses its radius instead).
+          const target = OVERLAY.points.find((q) => q.id === guideHighlight.id);
+          if (target && elPins.checked) {
+            const px = (target.x - cx) * s + hw;
+            const py = (target.y - cy) * s + hh;
+            const frame = SPRITE && FRAMES.get(target.cat);
+            if (frame) {
+              const w = frame.w * k, h = frame.h * k;
+              ctx.drawImage(SPRITE, frame.x, frame.y, frame.w, frame.h,
+                            px - w / 2, py - h, w, h);
+            } else {
+              const rad = Math.max(2.5, Math.min(5, scale / 42));
+              ctx.fillStyle = 'rgba(255,214,120,.98)';
+              ctx.strokeStyle = 'rgba(18,14,8,.92)';
+              ctx.lineWidth = Math.max(1, rad * 0.45);
+              ctx.beginPath();
+              ctx.arc(px, py, rad * k, 0, Math.PI * 2);
               ctx.fill();
               ctx.stroke();
             }
@@ -499,6 +633,223 @@
       }
     }
   }
+
+  // ---- Guides browser -------------------------------------------------------
+  // The game's written per-category guides ("All Banks in GTA 6", ...),
+  // fetched by fetch-guides.mjs into structured data and shipped as a script
+  // payload (guides/<game>.js) -- the file://-safe transport. Each row carries
+  // its map pin id, so "Show on map" flies to the exact pin and opens it: the
+  // guides act as a table of contents INTO the map.
+  let GUIDES = null;
+  const guidesDrawer = document.getElementById('guidesDrawer');
+  const guidesBtnPanel = document.getElementById('guidesBtnPanel');
+  const expandedGuides = new Set();
+  // The found tracker: persistent per-location checkboxes (localStorage, keyed
+  // per game -- locationIds are the site's own stable pin ids). Found pins dim
+  // on the map, so progress reads at a glance from both the drawer and the map.
+  let foundPins = new Set();
+  function foundKey() { return OVERLAY ? `guides-found-${OVERLAY.game}` : null; }
+  function loadFound() {
+    try { foundPins = new Set(JSON.parse(localStorage.getItem(foundKey()) ?? '[]')); }
+    catch { foundPins = new Set(); }
+  }
+  function saveFound() {
+    try { localStorage.setItem(foundKey(), JSON.stringify([...foundPins])); } catch { /* private mode etc. */ }
+  }
+  // The guide-flight target: pulsing ring (~1.8 s) then a steady ring until
+  // cleared, so the clicked row is findable in a crowded map.
+  let guideHighlight = null;
+  function clearGuideHighlight() { guideHighlight = null; scheduleDraw(); }
+
+  function loadGuides(game) {
+    GUIDES = null;
+    expandedGuides.clear();
+    renderGuides();
+    const s = document.createElement('script');
+    s.src = `guides/${game}.js`;
+    s.onload = () => {
+      GUIDES = window.__GUIDES__ ?? null;
+      loadFound();
+      renderGuides();
+    };
+    s.onerror = () => renderGuides();
+    document.head.appendChild(s);
+  }
+
+  function findGuidePin(locationId) {
+    return OVERLAY.points.find((p) => p.id === locationId) ?? null;
+  }
+
+  // The guides' payoff: a row is a pin. Same flight the pin-search uses
+  // (centre + zoom to at least Z_MAX - 2), then the panel opens -- and a
+  // highlight ring lands on the pin, because 4,061 pins on one screen is
+  // exactly where "it flew somewhere" stops being useful.
+  function showGuidePin(p) {
+    cx = p.x;
+    cy = p.y;
+    zoom = Math.max(zoom, Z_MAX - 2);
+    guideHighlight = { x: p.x, y: p.y, id: p.id, t0: performance.now() };
+    scheduleDraw();
+    showPin(p);
+  }
+
+  function guidesMatching(query) {
+    if (!GUIDES) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return GUIDES.guides;
+    return GUIDES.guides
+      .map((g) => {
+        const rows = g.rows.filter((r) =>
+          r.title.toLowerCase().includes(q)
+          || (r.region ?? '').toLowerCase().includes(q)
+          || r.info.some((e) => e.values.some((v) => v.toLowerCase().includes(q))));
+        return rows.length ? { ...g, rows } : null;
+      })
+      .filter(Boolean);
+  }
+
+  function infoTags(entry) {
+    const tags = [];
+    for (const e of entry) {
+      for (let i = 0; i < e.values.length; i++) {
+        let cls = 'tag';
+        let text = e.values[i];
+        if (/^security$/i.test(e.label ?? '')) { cls += ` sec-${text}`; text = `Security: ${text}`; }
+        else if (/take value|price|cost/i.test(e.label ?? '')) { cls += ' money'; text = `${e.label}: ${text}`; }
+        else if (e.label && e.values.length === 1) text = `${e.label}: ${text}`;
+        tags.push({ cls, text });
+      }
+    }
+    return tags;
+  }
+
+  function renderGuides() {
+    guidesBtnPanel.hidden = !GUIDES;
+    if (!GUIDES) return;
+    document.getElementById('guidesBtn').innerHTML = `Guides <span class="gBadge">${GUIDES.guides.length}</span>`;
+    updateGuideProgress();
+    const q = document.getElementById('guidesSearch').value;
+    const matches = guidesMatching(q);
+    const list = document.getElementById('guidesList');
+    list.textContent = '';
+    if (matches.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'guideEmpty';
+      empty.textContent = q ? 'No locations match.' : 'No guides found for this map.';
+      list.appendChild(empty);
+      return;
+    }
+    for (const g of matches) {
+      const group = document.createElement('div');
+      group.className = 'guideGroup';
+      group.dataset.slug = g.slug;
+      const head = document.createElement('button');
+      head.className = 'guideHead';
+      head.setAttribute('aria-expanded', expandedGuides.has(g.slug) ? 'true' : 'false');
+      const title = document.createElement('span');
+      title.className = 'gTitle';
+      // The scraped h1 is "<Game> - All <Category> Locations" -- the game and
+      // the "All ... Locations" boilerplate are the same on every row, so the
+      // head shows just the category and keeps its full name for the tooltip.
+      title.textContent = g.title.replace(/^.+ - All /, '').replace(/ Locations?$/, '');
+      title.title = g.title;
+      const bar = document.createElement('span');
+      bar.className = 'gBar';
+      bar.append(document.createElement('span'));
+      const count = document.createElement('span');
+      count.className = 'gCount';
+      head.append(title, bar, count);
+      head.onclick = () => {
+        if (expandedGuides.has(g.slug)) expandedGuides.delete(g.slug);
+        else expandedGuides.add(g.slug);
+        head.setAttribute('aria-expanded', expandedGuides.has(g.slug) ? 'true' : 'false');
+        rowsEl.classList.toggle('open');
+      };
+      const rowsEl = document.createElement('div');
+      rowsEl.className = 'guideRows' + (expandedGuides.has(g.slug) ? ' open' : '');
+      const inner = document.createElement('div');
+      inner.className = 'guideRowsInner';
+      for (const r of g.rows) {
+        const row = document.createElement('div');
+        row.className = 'guideRow';
+        const line1 = document.createElement('div');
+        line1.className = 'rLine1';
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'foundCb';
+        cb.checked = r.locationId != null && foundPins.has(r.locationId);
+        cb.title = 'Mark this location as found';
+        cb.onchange = () => {
+          if (r.locationId == null) return;
+          if (cb.checked) foundPins.add(r.locationId);
+          else foundPins.delete(r.locationId);
+          saveFound();
+          updateGuideProgress();
+          scheduleDraw();   // found pins dim on the map
+        };
+        const t = document.createElement('span');
+        t.className = 'rTitle';
+        t.textContent = r.title;
+        line1.append(cb, t);
+        if (r.region) {
+          const region = document.createElement('span');
+          region.className = 'rRegion';
+          region.textContent = r.region;
+          line1.append(region);
+        }
+        const info = document.createElement('div');
+        info.className = 'rInfo';
+        for (const { cls, text } of infoTags(r.info)) {
+          const tag = document.createElement('span');
+          tag.className = cls;
+          tag.textContent = text;
+          info.append(tag);
+        }
+        row.append(line1, info);
+        const show = document.createElement('button');
+        show.className = 'rShow';
+        const pin = r.locationId != null ? findGuidePin(r.locationId) : null;
+        show.textContent = pin ? 'Show on map' : 'Pin not on this map';
+        show.disabled = !pin;
+        if (pin) show.onclick = () => showGuidePin(pin);
+        row.append(show);
+        inner.append(row);
+      }
+      rowsEl.append(inner);
+      group.append(head, rowsEl);
+      list.append(group);
+    }
+    updateGuideProgress();
+  }
+
+  // Per-guide "found" counters, bars and the drawer's total line. Called on
+  // load, on filter, and on every toggle.
+  function updateGuideProgress() {
+    if (!GUIDES) return;
+    const total = GUIDES.guides.reduce((n, g) => n + g.rows.length, 0);
+    const found = GUIDES.guides.reduce((n, g) => n
+      + g.rows.filter((r) => r.locationId != null && foundPins.has(r.locationId)).length, 0);
+    document.getElementById('guidesSub').textContent =
+      `${GUIDES.guides.length} guides · ${found.toLocaleString()}/${total.toLocaleString()} found`;
+    for (const group of document.querySelectorAll('.guideGroup[data-slug]')) {
+      const g = GUIDES.guides.find((x) => x.slug === group.dataset.slug);
+      if (!g) continue;
+      const n = g.rows.filter((r) => r.locationId != null && foundPins.has(r.locationId)).length;
+      const head = group.querySelector('.guideHead');
+      head.querySelector('.gCount').textContent = `${n}/${g.rows.length} found`;
+      head.querySelector('.gBar > span').style.width = `${g.rows.length ? Math.round((n / g.rows.length) * 100) : 0}%`;
+    }
+  }
+
+  function openGuides() { guidesDrawer.classList.remove('hidden'); renderGuides(); }
+  function closeGuides() { guidesDrawer.classList.add('hidden'); }
+  document.getElementById('guidesBtn').onclick = openGuides;
+  document.getElementById('guidesClose').onclick = closeGuides;
+  document.getElementById('guidesSearch').addEventListener('input', renderGuides);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !guidesDrawer.classList.contains('hidden')) closeGuides();
+    if (e.key === 'Escape' && guideHighlight) clearGuideHighlight();
+  });
 
   // Show/hide every category at once; flips the checkboxes to match.
   function setAllCats(show) {
@@ -875,7 +1226,12 @@
       ? `loading ${inFlight}… &middot; <span class="err">${viewMissing} absent</span>`
       : `${drawn} tiles &middot; z${z} &middot; <span class="err">${viewMissing} absent</span>`;
     if (html !== lastStat) { statTiles.innerHTML = html; lastStat = html; }
-    if (inFlight > 0) frame = requestAnimationFrame(draw);
+    // Keep drawing while tiles are in flight OR a guide-flight highlight
+    // lives (the target pin breathes continuously until cleared). The pulse
+    // cannot chain through scheduleDraw() from inside drawOverlay -- `frame`
+    // still holds this very frame's id there, so the !frame gate would no-op
+    // it and the ring would render exactly one frame.
+    if (inFlight > 0 || guideHighlight) frame = requestAnimationFrame(draw);
     else frame = null;
   }
 
@@ -966,8 +1322,13 @@
     });
 
   // Click (without drag) selects the nearest pin and shows its description.
+  // Any press on the map also dismisses the guide-flight highlight -- the ring
+  // is an answer to "where did it take me", not a permanent fixture.
   let downAt = null;
-  cv.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; });
+  cv.addEventListener('pointerdown', (e) => {
+    downAt = { x: e.clientX, y: e.clientY };
+    if (guideHighlight) clearGuideHighlight();
+  });
   cv.addEventListener('pointerup', (e) => {
     if (!downAt) return;
     const moved = Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y);
@@ -1163,6 +1524,7 @@
         ['legend', buildLegend],
         ['guides sidebar', buildCategorySidebar],
         ['marker icons', () => { rebuildFrames(); loadMarkers(d.markers); }],
+        ['guides browser', () => loadGuides(d.game)],
         ['first view', initView],
       ]) {
         try { fn(); } catch (e) {

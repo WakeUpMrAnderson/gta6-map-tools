@@ -40,6 +40,9 @@ function fixtureArchive() {
   put(`tiles/${game}/${slug}/day-v1/8/100/102.jpg`, 'tile-8-100-102');
   put(`tiles/${game}/${slug}/day-v1/9/200/201.jpg`, 'tile-9-200-201');
   put(`media/${game}/${slug}/1089807.webp`, 'pin-image');
+  put(`data/${game}/guides.json`, JSON.stringify({
+    game, guides: [{ slug: 'banks', title: 'All Banks', intro: '', rows: [{ title: 'A Bank', locationId: 1089807 }] }],
+  }));
   // Rebuild inputs must NOT ship: the rest of the data dir stays behind.
   put(`data/${game}/${slug}/map-data.json`, '{"map":{}}');
   put(`data/${game}/${slug}/pins.json`, '[]');
@@ -109,6 +112,11 @@ test('assembleBundle: ships viewer runtime files only, nothing else', async () =
   const markerJs = fs.readFileSync(path.join(dest, 'data/fixture-game/fixture-map/markers.js'), 'utf8');
   assert.ok(markerJs.startsWith('window.__MARKERS__ = '));
   assert.ok(markerJs.includes('"bench"'));
+
+  // The written guides ship as the viewer's script payload.
+  const guidesJs = fs.readFileSync(path.join(dest, 'viewer/guides/fixture-game.js'), 'utf8');
+  assert.ok(guidesJs.startsWith('window.__GUIDES__ = '));
+  assert.ok(guidesJs.includes('"banks"'));
 
   // Provenance: the manifest names the game, counts and sizes.
   const manifest = JSON.parse(fs.readFileSync(path.join(dest, 'bundle-manifest.json'), 'utf8'));

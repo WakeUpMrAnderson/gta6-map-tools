@@ -138,6 +138,19 @@ export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest }) {
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
   const gb = (n) => `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 
+  // The written guides (fetch-guides.mjs output) ship as a script payload:
+  // file:// pages cannot fetch(), and the viewer injects this as
+  // window.__GUIDES__ -- the overlay.js/markers.js transport.
+  const guidesJson = path.join(archiveRoot, 'data', first.game, 'guides.json');
+  if (fs.existsSync(guidesJson)) {
+    const src = fs.readFileSync(guidesJson, 'utf8');
+    fs.mkdirSync(path.join(dest, 'viewer', 'guides'), { recursive: true });
+    await writeFileAtomic(path.join(dest, 'viewer', 'guides', `${first.game}.js`),
+      `window.__GUIDES__ = ${src};\n`);
+    filesCopied += 1;
+    bytesCopied += Buffer.byteLength(src) + 22;
+  }
+
   const readme = `# ${first.game} offline map
 
 An offline, single-game mirror of MapGenie's interactive map for **${first.title}**

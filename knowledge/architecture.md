@@ -378,7 +378,8 @@ copies what the viewer loads and nothing else:
 | `viewer/index.html` — **rewritten**, not copied | `catalog.json`, `hub.html`, `settings.html` (hub-only) |
 | `viewer/maps/<key>/overlay.{js,json}` | rest of `data/` (`map-data.json`, `pins.json` — rebuild inputs) |
 | `tiles/<game>/<slug>/`, `media/<game>/<slug>/` | every other game's content |
-| `data/<game>/<slug>/markers.{json,png}` | |
+| `data/<game>/<slug>/markers.{json,png}` + `markers.js` (script flavour — a `file://` page cannot `fetch()` or sync-XHR siblings, so every runtime JSON also ships as a `<script>` payload) | |
+| `viewer/guides/<game>.js` — the written guides (`fetch-guides.mjs`), script flavour | |
 | `viewer/maps-index.json` — filtered to the game | |
 
 The rewrite is the load-bearing step: `DEFAULT_MAP` and the switcher
