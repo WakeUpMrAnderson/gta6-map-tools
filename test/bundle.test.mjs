@@ -94,6 +94,9 @@ test('assembleBundle: ships viewer runtime files only, nothing else', async () =
     'viewer/maps/fixture-game/fixture-map/overlay.json',
     'data/fixture-game/fixture-map/markers.json',
     'data/fixture-game/fixture-map/markers.png',
+    // The script flavour: a file:// page cannot fetch() or sync-XHR the JSON,
+    // so the frame map must ship as <script> payload too.
+    'data/fixture-game/fixture-map/markers.js',
     'tiles/fixture-game/fixture-map/day-v1/8/100/101.jpg',
     'media/fixture-game/fixture-map/1089807.webp',
   ]) assert.ok(fs.existsSync(path.join(dest, rel)), rel);
@@ -101,6 +104,11 @@ test('assembleBundle: ships viewer runtime files only, nothing else', async () =
   assert.ok(!fs.existsSync(path.join(dest, 'data/fixture-game/fixture-map/map-data.json')));
   assert.ok(!fs.existsSync(path.join(dest, 'data/fixture-game/fixture-map/pins.json')));
   assert.ok(!fs.existsSync(path.join(dest, 'tiles/other-game')));
+
+  // The marker script flavour carries the frames as window.__MARKERS__.
+  const markerJs = fs.readFileSync(path.join(dest, 'data/fixture-game/fixture-map/markers.js'), 'utf8');
+  assert.ok(markerJs.startsWith('window.__MARKERS__ = '));
+  assert.ok(markerJs.includes('"bench"'));
 
   // Provenance: the manifest names the game, counts and sizes.
   const manifest = JSON.parse(fs.readFileSync(path.join(dest, 'bundle-manifest.json'), 'utf8'));

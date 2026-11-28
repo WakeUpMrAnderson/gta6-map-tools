@@ -430,17 +430,31 @@
       rebuildFrames();   // frames resolve only now that the sheet map exists
       scheduleDraw();
     };
-    fetch(m.json)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
-      .then(ingest)
-      .catch(() => {
-        try {
-          const xhr = new XMLHttpRequest();
-          xhr.open('GET', m.json, false);   // sync; permitted under file://
-          xhr.send();
-          if (xhr.responseText) ingest(JSON.parse(xhr.responseText));
-        } catch (_) { /* no frame map: every pin draws as a dot */ }
-      });
+    // A file:// page has an opaque origin: sibling fetch() fails AND sync XHR
+    // fails (Chrome blocks both -- the comment below used to claim otherwise,
+    // and the first bundle drew every pin as a dot from exactly that). The
+    // SCRIPT flavour is the only file://-safe JSON transport (same trick as
+    // overlay.js): the bundler emits markers.js beside markers.json. Order:
+    // script (file:// and http://), then fetch (http://), then sync XHR
+    // (legacy hosts that somehow allow it).
+    window.__MARKERS__ = null;   // a map switch must never ingest stale frames
+    const s = document.createElement('script');
+    s.src = m.json.replace(/\.json$/, '.js');
+    s.onload = () => { if (window.__MARKERS__) ingest(window.__MARKERS__); };
+    s.onerror = () => {
+      fetch(m.json)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+        .then(ingest)
+        .catch(() => {
+          try {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', m.json, false);   // sync; some hosts permit it
+            xhr.send();
+            if (xhr.responseText) ingest(JSON.parse(xhr.responseText));
+          } catch (_) { /* no frame map: every pin draws as a dot */ }
+        });
+    };
+    document.head.appendChild(s);
   }
 
   // Category sidebar: one checkbox (with pin count) per payload category under
@@ -1213,9 +1227,13 @@
         select.value = getMapKeyFromHash();
         document.getElementById('mapSwitcherPanel').style.display = gameMaps.length > 1 ? '' : 'none';
       } catch (e) {
-        // Fallback: only the default map
+        // Fallback: only the default map, and HIDE the switcher -- under
+        // file:// the maps-index fetch always fails (opaque origin), and a
+        // one-option dropdown is noise (the success path hides it the same
+        // way when the game has a single map).
         select.innerHTML = `<option value="${DEFAULT_MAP}">Hallownest</option>`;
         select.value = DEFAULT_MAP;
+        document.getElementById('mapSwitcherPanel').style.display = 'none';
       }
     }
 

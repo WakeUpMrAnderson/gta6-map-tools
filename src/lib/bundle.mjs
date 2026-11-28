@@ -103,9 +103,22 @@ export async function assembleBundle({ maps, viewerIndex, archiveRoot, dest }) {
         path.join('viewer', 'maps', m.game, m.slug, f));
     }
     // The marker sprite pair is the only data-dir file the viewer loads.
+    // markers.js is the SCRIPT flavour of markers.json: a file:// page has an
+    // opaque origin -- sibling fetch() AND sync XHR both fail in Chrome -- so
+    // the frame map must arrive as <script src> (window.__MARKERS__), exactly
+    // like overlay.js. Without it every pin draws as a dot in the bundle.
     for (const f of ['markers.json', 'markers.png']) {
       const src = path.join(archiveRoot, 'data', m.game, m.slug, f);
       if (fs.existsSync(src)) copyFile(src, path.join('data', m.game, m.slug, f));
+    }
+    const markersJson = path.join(archiveRoot, 'data', m.game, m.slug, 'markers.json');
+    if (fs.existsSync(markersJson)) {
+      await writeFileAtomic(
+        path.join(dest, 'data', m.game, m.slug, 'markers.js'),
+        `window.__MARKERS__ = ${fs.readFileSync(markersJson, 'utf8')};\n`,
+      );
+      filesCopied += 1;
+      bytesCopied += Buffer.byteLength(`window.__MARKERS__ = ${fs.readFileSync(markersJson, 'utf8')};\n`);
     }
     copyTree(path.join(archiveRoot, 'tiles', m.game, m.slug), path.join('tiles', m.game, m.slug));
     const media = path.join(archiveRoot, 'media', m.game, m.slug);
